@@ -74,8 +74,10 @@ data/M3_compiled_taxon_table_wide.csv
 data/Hake_2019_metadata.csv
 data/obis_seamap_dataset_*/
 
-# Claude Code worktrees
+# Claude Code worktrees and personal settings (shared settings are in
+# .claude/settings.json)
 .claude/worktrees/
+.claude/settings.local.json
 
 # Cached bathymetry grid (downloaded by R/01_load_muri.r)
 data/processed/etopo2022_60s_cce.rds
