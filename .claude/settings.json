@@ -1,0 +1,45 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(git status *)",
+      "Bash(git diff *)",
+      "Bash(git log *)",
+      "Bash(git add *)",
+      "Bash(git commit *)",
+      "Bash(git branch *)",
+      "Bash(git checkout *)",
+      "Bash(git switch *)",
+      "Bash(git fetch *)",
+      "Bash(gh pr view *)",
+      "Bash(gh pr create *)",
+      "Bash(gh pr list *)",
+      "Bash(Rscript tests/*)",
+      "Bash(Rscript R/*)",
+      "Bash(ssh stats3 tmux ls)",
+      "Bash(ssh stats3 tmux list-windows *)",
+      "Bash(ssh stats3 tail *)",
+      "Bash(ssh stats3 ls *)",
+      "Bash(ssh stats3 /fast_raid/ej45/eDNAVisualJointModel/tools/stats3_reruns.sh status)",
+      "Bash(ssh stats3 /fast_raid/ej45/eDNAVisualJointModel_grid/tools/stats3_reruns.sh status)"
+    ],
+    "ask": [
+      "Bash(git push *main*)",
+      "Bash(git push --force*)",
+      "Bash(git push -f*)",
+      "Bash(git branch -D *)",
+      "Bash(git checkout -- *)",
+      "Bash(rm *)",
+      "Bash(find * -delete*)",
+      "Bash(ssh * *rm *)",
+      "Bash(ssh * *kill*)",
+      "Bash(ssh * *stats3_reruns.sh launch*)",
+      "Bash(ssh * *stats3_reruns.sh stage*)",
+      "Bash(ssh * *stats3_reruns.sh run*)",
+      "Bash(ssh * *Rscript*)",
+      "Bash(ssh * *nohup*)",
+      "Bash(ssh * *git *)",
+      "Bash(ssh * *tmux new*)",
+      "Bash(ssh * *tmux send-keys*)"
+    ]
+  }
+}

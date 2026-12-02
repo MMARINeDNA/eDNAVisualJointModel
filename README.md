@@ -489,6 +489,7 @@ domain extent and the basis budget. Observed outcomes never enter
 
 ```
 .
+├── CLAUDE.md, .claude/     Claude Code project rules, commands and reviewer agent
 ├── ROADMAP_2026-10-21.md   planned work (current)
 ├── ROADMAP_2026-10-06.md   restructure plan + per-phase results (archived)
 ├── external/HSGP4eDNA/     submodule: eDNA model, HSGP helpers, simulators
