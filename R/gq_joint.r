@@ -38,6 +38,10 @@ sw <- MODE_SWITCHES[[if (MODE == "joint_conv") "joint" else MODE]]
 sd <- format_stan_data_joint(real, use_edna = sw[1], use_visual = sw[2],
                              conv_free = if (MODE == "joint_conv") CONV_FREE else character(0),
                              qpcr_curve = opts$qpcr_curve, zdepth = opts$zdepth, ct_sd = opts$ct_sd,
+                             # fits from before these options used the expected-copies
+                             # mean and Shelton et al.'s Model B share
+                             ct_mean = if (is.null(opts$ct_mean)) "expected" else opts$ct_mean,
+                             mb_pi = if (is.null(opts$mb_pi)) "SheltonEtAl2026_ModelB" else opts$mb_pi,
                              junk_noise_dist = opts$junk_noise_dist, M_max = opts$M_max,
                              pred = grid, use_ppc = 1L)
 sd$b_min <- as.array(rep(0, sd$L))

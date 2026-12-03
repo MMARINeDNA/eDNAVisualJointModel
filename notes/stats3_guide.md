@@ -104,7 +104,7 @@ On stats3:
 cd /fast_raid/ej45
 git clone --recurse-submodules https://github.com/MMARINeDNA/eDNAVisualJointModel.git
 cd eDNAVisualJointModel
-git submodule status        # external/HSGP4eDNA should show v1.5-48-g5515a04 (v1.12)
+git submodule status        # external/HSGP4eDNA should show v1.16
 ```
 
 eDNAVisualJointModel is public, but its submodule **HSGP4eDNA is private**. So

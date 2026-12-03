@@ -348,7 +348,8 @@ summarise_grid <- function(fit, sd) {
 #            (1 - BetaBinomial(0 | total)), as the likelihood
 #   qpcr     hake qPCR detection rate per sampling depth
 #   ct       per detected well: observed Ct, predictive mean and 90% interval
-#            (the Ct noise as the model's, with ct_sd_cond)
+#            (the Ct mean and noise as the model's, with ct_mean_cond and
+#            ct_sd_cond)
 # -----------------------------------------------------------------------------
 ppc_joint <- function(fit, sim, sd, n_draws = 200L) {
   nd_all <- posterior::ndraws(fit$draws("lp__"))
@@ -428,7 +429,11 @@ ppc_edna <- function(fit, sim, sd, sel) {
   ppos <- array(NA_real_, c(nd, R, S))
   for (d in seq_len(nd)) {
     LL <- matrix(le[d, ri, ], R, K) + mb_off                                      # R x K
-    lK <- log_k(LL); lnu <- lK - lK[, K]; lpi <- lnu - lse(lnu)
+    lK <- log_k(LL)
+    lpi <- if (sd$mb_pi_form == 1L) { lnu <- lK - lK[, K]; lnu - lse(lnu) } else {
+      # KachelEtAl_bbqm: the category at its copies given presence, the others at their mean
+      lK - log(exp(lK) + rowSums(exp(LL)) - exp(LL))
+    }
     lphi <- b0[d] + lse(LL) + pmax(g0[d] - g1[d] * lK, 0)
     a <- exp(lpi + lphi); b <- exp(log(-expm1(pmin(lpi, -1e-300))) + lphi)
     p_bb0 <- exp(lbeta(a, mb_tot + b) - lbeta(a, b))
@@ -465,7 +470,7 @@ ppc_edna <- function(fit, sim, sd, sel) {
       al <- matrix(sd$alpha_ct, nd, length(qi)); be <- matrix(sd$beta_ct, nd, length(qi))
       g0c <- rep(sd$gamma0_ct, nd); g1c <- rep(sd$gamma1_ct, nd); s0c <- rep(sd$sigma0_ct, nd)
     }
-    mct <- al - be * lw
+    mct <- al - be * (if (sd$ct_mean_cond == 1L) log_k(lw) else lw)
     lsd <- if (sd$ct_sd_cond == 1L) log_k(lw) else lw
     sct <- sqrt(s0c^2 + exp(2 * (g0c + g1c * lsd)))
     ct_rep <- mct + sct * matrix(rnorm(length(mct)), nd)
