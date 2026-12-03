@@ -143,5 +143,5 @@ for (m in names(res)) {
   if (!is.null(r$ppc$edna))
     ggsave(file.path(OUT, sprintf("ppc_edna_%s.png", m)),
            plot_ppc_edna(r, sprintf("Real data, posterior predictive checks, eDNA: %s fit", MODE_LABEL[[m]])),
-           width = 10, height = 6.5, dpi = 150, bg = "white")
+           width = 10, height = ppc_edna_height(r), dpi = 150, bg = "white")
 }

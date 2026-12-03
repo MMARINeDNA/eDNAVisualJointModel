@@ -346,10 +346,22 @@ summarise_grid <- function(fit, sd) {
 #   mb       share of metabarcoding replicates with reads, per species and
 #            sampling depth: P(reads > 0) = (1 - exp(-aliquot copies)) x
 #            (1 - BetaBinomial(0 | total)), as the likelihood
+#   mb_share median share of the reads that is the species, over replicates
+#            with reads of it, per species and sampling depth: reads replicated
+#            as the likelihood (present with prob. 1 - exp(-aliquot copies),
+#            then beta-binomial with the model's read share and phi)
 #   qpcr     hake qPCR detection rate per sampling depth
+#   qpcr_plate  the same per qPCR plate
 #   ct       per detected well: observed Ct, predictive mean and 90% interval
 #            (the Ct mean and noise as the model's, with ct_mean_cond and
 #            ct_sd_cond)
+#   ct_plate mean Ct of the detected wells per plate: observed against the
+#            replicated mean of the same wells
+#   ct_bottle  spread of Ct between the detected wells of one bottle, over
+#            bottles with 2+ detected wells: the median within-bottle SD and
+#            the share of bottles with SD > 2 cycles. Replicated wells of a
+#            bottle share its copies, so this checks the Ct noise against the
+#            bottle noise (notes/late_ct_detections.md)
 # -----------------------------------------------------------------------------
 ppc_joint <- function(fit, sim, sd, n_draws = 200L) {
   nd_all <- posterior::ndraws(fit$draws("lp__"))
@@ -427,6 +439,11 @@ ppc_edna <- function(fit, sim, sd, sel) {
   ri <- sd$mb_sample_idx; R <- length(ri)
   mb_off <- lvf + as.numeric(sd$mb_log_dilution); mb_tot <- as.numeric(sd$mb_total)
   ppos <- array(NA_real_, c(nd, R, S))
+  dz <- depth[ri]; zs <- sort(unique(dz))
+  mb_share_obs <- sd$mb_reads[, 1:S, drop = FALSE] / mb_tot
+  med_pos <- function(sh, y) vapply(zs, function(z) {
+    r <- dz == z & y > 0; if (any(r)) median(sh[r]) else NA_real_ }, 0)
+  shr <- array(NA_real_, c(nd, S, length(zs)))
   for (d in seq_len(nd)) {
     LL <- matrix(le[d, ri, ], R, K) + mb_off                                      # R x K
     lK <- log_k(LL)
@@ -438,14 +455,26 @@ ppc_edna <- function(fit, sim, sd, sel) {
     a <- exp(lpi + lphi); b <- exp(log(-expm1(pmin(lpi, -1e-300))) + lphi)
     p_bb0 <- exp(lbeta(a, mb_tot + b) - lbeta(a, b))
     ppos[d, , ] <- (-expm1(-exp(LL[, 1:S]))) * (1 - p_bb0[, 1:S])
+    for (s in seq_len(S)) {
+      y <- rbinom(R, 1, -expm1(-exp(LL[, s]))) * rbinom(R, mb_tot, rbeta(R, a[, s], b[, s]))
+      shr[d, s, ] <- med_pos(y / mb_tot, y)
+    }
   }
-  dz <- depth[ri]
   mb <- do.call(rbind, lapply(seq_len(S), function(s) do.call(rbind, lapply(sort(unique(dz)), function(z) {
     r <- dz == z; pr <- rowMeans(ppos[, r, s, drop = FALSE])
     data.frame(species = sp[s], depth = z, n = sum(r), obs = mean(sd$mb_reads[r, s] > 0),
                lo = unname(quantile(pr, 0.05)), med = median(pr), hi = unname(quantile(pr, 0.95)))
   }))))
-  out <- list(mb = mb)
+  q3 <- function(x) unname(quantile(x, c(0.05, 0.5, 0.95), na.rm = TRUE))
+  mb_share <- do.call(rbind, lapply(seq_len(S), function(s) {
+    ob <- med_pos(mb_share_obs[, s], sd$mb_reads[, s])
+    do.call(rbind, lapply(seq_along(zs), function(k) {
+      q <- q3(shr[, s, k])
+      data.frame(species = sp[s], depth = zs[k], n_pos = sum(dz == zs[k] & sd$mb_reads[, s] > 0),
+                 obs = ob[k], lo = q[1], med = q[2], hi = q[3])
+    }))
+  }))
+  out <- list(mb = mb, mb_share = mb_share)
   if (sd$N_qpcr_long > 0) {
     qi <- sd$qpcr_sample_idx
     lw <- matrix(le[, qi, 1], nd) + rep(lvf + as.numeric(sd$qpcr_log_dilution), each = nd)  # nd x wells: log copies in the well
@@ -459,6 +488,10 @@ ppc_edna <- function(fit, sim, sd, sel) {
                  lo = unname(quantile(pr, 0.05)), med = median(pr), hi = unname(quantile(pr, 0.95)))
     }))
     pl <- sd$qpcr_plate_idx
+    out$qpcr_plate <- do.call(rbind, lapply(sort(unique(pl)), function(p) {
+      r <- pl == p; q <- q3(rowMeans(pdet[, r, drop = FALSE]))
+      data.frame(plate = p, n = sum(r), obs = mean(sd$qpcr_detect[r]), lo = q[1], med = q[2], hi = q[3])
+    }))
     if (curve) {
       # one column per plate, then per well (draws subsetting drops repeated names)
       up <- sort(unique(pl)); w <- match(pl, up)
@@ -478,6 +511,26 @@ ppc_edna <- function(fit, sim, sd, sel) {
     cq <- apply(ct_rep[, det, drop = FALSE], 2, quantile, c(0.05, 0.95))
     out$ct <- data.frame(well = which(det), depth = dq[det], obs = sd$qpcr_ct[det],
                          pred = colMeans(mct[, det, drop = FALSE]), lo = cq[1, ], hi = cq[2, ])
+    # per plate: mean Ct of the detected wells, observed and replicated
+    pd <- pl[det]; yr <- ct_rep[, det, drop = FALSE]; yo <- sd$qpcr_ct[det]
+    out$ct_plate <- do.call(rbind, lapply(sort(unique(pd)), function(p) {
+      r <- pd == p; q <- q3(rowMeans(yr[, r, drop = FALSE]))
+      data.frame(plate = p, n = sum(r), obs = mean(yo[r]), lo = q[1], med = q[2], hi = q[3])
+    }))
+    # within-bottle spread over bottles with 2+ detected wells
+    bo <- qi[det]; keep <- bo %in% as.integer(names(which(table(bo) >= 2)))
+    if (any(keep)) {
+      g <- bo[keep]; n_g <- as.vector(table(g))
+      bsd <- function(x) {                       # draws x wells -> draws x bottles
+        s1 <- t(rowsum(t(x), g)); s2 <- t(rowsum(t(x^2), g))
+        sqrt(pmax(sweep(s2 - sweep(s1^2, 2, n_g, "/"), 2, n_g - 1, "/"), 0))
+      }
+      so <- bsd(matrix(yo[keep], 1)); sr <- bsd(yr[, keep, drop = FALSE])
+      q_med <- q3(apply(sr, 1, median)); q_2 <- q3(rowMeans(sr > 2))
+      out$ct_bottle <- data.frame(stat = c("median SD (cycles)", "share with SD > 2"),
+                                  bottles = length(n_g), obs = c(median(so), mean(so > 2)),
+                                  lo = c(q_med[1], q_2[1]), med = c(q_med[2], q_2[2]), hi = c(q_med[3], q_2[3]))
+    }
   }
   out
 }
