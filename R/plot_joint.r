@@ -12,8 +12,10 @@
 #   plot_ppc_visual()    per line-transect species: detections along the coast,
 #                        detected distances, detected group sizes and segment
 #                        count statistics, observed against predictive
-#   plot_ppc_edna()      metabarcoding share with reads and qPCR detection by
-#                        sampling depth; observed against predicted Ct
+#   plot_ppc_edna()      metabarcoding share with reads and read share by
+#                        sampling depth; qPCR detection by sampling depth and
+#                        plate; observed against predicted Ct; Ct by plate and
+#                        within a bottle (height: ppc_edna_height())
 #   plot_prior_pred()    prior predictive totals against the observed
 #
 #   source("R/plot_joint.r")
@@ -162,17 +164,27 @@ plot_ppc_visual <- function(r, title = NULL) {
 }
 
 # ---- Predictive checks: eDNA ------------------------------------------------------
+ppc_edna_height <- function(r) {
+  e <- r$ppc$edna
+  3 + 2.6 * (!is.null(e$mb_share)) + 3 * (!is.null(e$qpcr)) + 3 * (!is.null(e$qpcr_plate))
+}
 plot_ppc_edna <- function(r, title = NULL) {
   e <- r$ppc$edna
+  obs_x <- function(p, ...) p + geom_point(aes(y = obs), colour = PAL$obs, shape = 4, size = 2, stroke = 0.9, na.rm = TRUE, ...)
   mb <- e$mb; mb$species <- factor(SP_LABEL[mb$species], SP_LABEL)
-  p1 <- pr_point(ggplot(mb, aes(factor(depth), med))) +
-    geom_point(aes(y = obs), colour = PAL$obs, shape = 4, size = 2, stroke = 0.9) +
+  p1 <- obs_x(pr_point(ggplot(mb, aes(factor(depth), med)))) +
     facet_wrap(~species, nrow = 1) + coord_cartesian(ylim = c(0, 1)) +
     labs(x = "sampling depth (m)", y = "share of replicates with reads", title = "metabarcoding") + theme_joint(9)
   plots <- list(p1)
+  if (!is.null(e$mb_share)) {
+    ms <- e$mb_share; ms$species <- factor(SP_LABEL[ms$species], SP_LABEL)
+    plots <- c(plots, list(obs_x(pr_point(ggplot(ms, aes(factor(depth), med)))) +
+      facet_wrap(~species, nrow = 1, scales = "free_y") +
+      labs(x = "sampling depth (m)", y = "median read share",
+           title = "metabarcoding: the species' share of the reads, in replicates with its reads") + theme_joint(9)))
+  }
   if (!is.null(e$qpcr)) {
-    p2 <- pr_point(ggplot(e$qpcr, aes(factor(depth), med))) +
-      geom_point(aes(y = obs), colour = PAL$obs, shape = 4, size = 2, stroke = 0.9) +
+    p2 <- obs_x(pr_point(ggplot(e$qpcr, aes(factor(depth), med)))) +
       coord_cartesian(ylim = c(0, 1)) +
       labs(x = "sampling depth (m)", y = "detection rate", title = "hake qPCR detection") + theme_joint(9)
     ct <- e$ct; inside <- mean(ct$obs >= ct$lo & ct$obs <= ct$hi)
@@ -183,6 +195,24 @@ plot_ppc_edna <- function(r, title = NULL) {
       labs(x = "predicted mean Ct", y = "observed Ct",
            title = sprintf("hake Ct (%.0f%% inside the 90%% predictive interval)", 100 * inside)) + theme_joint(9)
     plots <- c(plots, list(p2 + p3))
+  }
+  if (!is.null(e$qpcr_plate)) {
+    p4 <- obs_x(pr_point(ggplot(e$qpcr_plate, aes(factor(plate), med)))) +
+      coord_cartesian(ylim = c(0, 1)) +
+      labs(x = "qPCR plate", y = "detection rate", title = "hake qPCR detection by plate") +
+      theme_joint(9) + theme(axis.text.x = element_text(size = 6))
+    row <- list(p4)
+    if (!is.null(e$ct_plate))
+      row <- c(row, list(obs_x(pr_point(ggplot(e$ct_plate, aes(factor(plate), med)))) +
+        labs(x = "qPCR plate", y = "mean Ct of detected wells", title = "hake Ct by plate") +
+        theme_joint(9) + theme(axis.text.x = element_text(size = 6))))
+    if (!is.null(e$ct_bottle))
+      row <- c(row, list(obs_x(pr_point(ggplot(e$ct_bottle, aes(stat, med)))) +
+        facet_wrap(~stat, scales = "free") +
+        labs(x = NULL, y = NULL, title = "hake Ct within a bottle",
+             subtitle = sprintf("%d bottles with 2+ detected wells", e$ct_bottle$bottles[1])) +
+        theme_joint(9) + theme(axis.text.x = element_blank())))
+    plots <- c(plots, list(wrap_plots(row, nrow = 1, widths = c(2, 2, 1.6)[seq_along(row)])))
   }
   wrap_plots(plots, ncol = 1) +
     plot_annotation(title = title, subtitle = "Blue: predictive (median, 90% over draws); orange: observed",
