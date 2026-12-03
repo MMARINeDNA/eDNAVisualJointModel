@@ -62,6 +62,45 @@ one-copy Ct can only come from noise. The model has two ways to absorb it:
 
 The sampler can't move between the two, so the chains disagree.
 
+## What the replicate wells show
+
+Each bottle has three hake wells in analysis A (one dilution per bottle). The
+model already uses every well: each is its own observation, and the wells of
+a bottle share its expected copies and bottle effect. So the spread between
+wells of one bottle is Poisson sampling plus Ct noise, and the bottle noise is
+the spread between bottles.
+
+For each of the 95 wells more than 2 cycles late, the other wells of the same
+bottle (`late_ct_replicates.csv`):
+
+| Other wells in the bottle | Late wells | Median cycles later than the earliest other well | Share 3+ cycles later |
+|---|---|---|---|
+| all detected | 55 | 2.114 | 0.36 |
+| some detected | 22 | 1.705 | 0.27 |
+| all non-detects | 17 | – | – |
+| no other well | 1 | – | – |
+
+The within-bottle Ct SD of detected wells, over bottles with two or more
+detected wells (`late_ct_replicate_sd.csv`):
+
+| Bottles | Bottles counted | Median within-bottle Ct SD (cycles) | Share with SD > 2 |
+|---|---|---|---|
+| without a well over 2 cycles late | 382 | 0.38 | 0.01 |
+| with one | 51 | 1.50 | 0.35 |
+
+So most late wells are outliers within their own bottle: for 77 of the 95,
+another well of the same water sample amplified earlier. A low bottle
+cannot explain that, since it moves all of a bottle's wells together. It
+points to Ct noise, or to artefacts in single wells. Fix A stops the model
+from explaining these wells with a low bottle, so the replicate spread has to
+be read as Ct noise. The 17 late wells whose other wells are all non-detects
+fit a bottle near one copy, but their lateness is still Ct noise. The
+field wells may therefore want a larger Ct SD at one copy than the standards
+show (0.83 cycles); fix A does not remove that tension.
+
+Analysis A has no further replicates. The earlier qPCR file had more wells per
+bottle (dilution series), but no Ct values.
+
 **What this does not show:** which explanation is right; whether the late
 wells are real single-copy detections, artefacts or something lab-specific;
 or whether the joint fit's failure has the same cause in full (its

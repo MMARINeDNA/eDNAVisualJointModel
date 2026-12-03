@@ -22,7 +22,8 @@
 # Env: CSV_DIR (default outputs/joint/real_ctcond/csv_edna),
 #      OUT (default outputs/joint/real_ctcond)
 # Writes <OUT>/late_ct_wells.csv, <OUT>/late_ct_standards.csv and, with the
-# CSVs, <OUT>/late_ct_chains.csv.
+# CSVs, <OUT>/late_ct_chains.csv; <OUT>/late_ct_replicates.csv and
+# <OUT>/late_ct_replicate_sd.csv (the replicate wells of each bottle).
 # =============================================================================
 suppressPackageStartupMessages(library(data.table))
 CSV_DIR <- Sys.getenv("CSV_DIR", "outputs/joint/real_ctcond/csv_edna")
@@ -53,6 +54,33 @@ std <- data.table(copies_per_ul = 1, plates = sum(!is.na(v)),
                   field_wells_detected = sum(det))
 fwrite(std, file.path(OUT, "late_ct_standards.csv"))
 print(wells); print(std)
+
+# replicate wells of the same bottle: for each detected well over 2 cycles
+# late, what did the bottle's other wells show? All other wells non-detects
+# fits a bottle near one copy (Poisson); another well detected several cycles
+# earlier fits Ct noise within the bottle (same bottle, same copies expected).
+lw <- which(det & late_by > 2)
+sib <- rbindlist(lapply(lw, function(i) {
+  j <- setdiff(which(o$qpcr_sample_idx == o$qpcr_sample_idx[i]), i)
+  jd <- j[det[j]]
+  data.table(other_wells = length(j), other_detected = length(jd),
+             cycles_later_than_earliest_other = if (length(jd)) o$qpcr_ct[i] - min(o$qpcr_ct[jd]) else NA_real_)
+}))
+sib[, pattern := fifelse(other_wells == 0, "no other well",
+                 fifelse(other_detected == 0, "all other wells non-detects",
+                 fifelse(other_detected < other_wells, "some other wells detected", "all other wells detected")))]
+sibs <- sib[, .(late_wells = .N,
+                median_cycles_later_than_earliest_other = median(cycles_later_than_earliest_other),
+                share_3_plus_cycles_later = mean(cycles_later_than_earliest_other >= 3)), keyby = pattern]
+# the same spread for every bottle with 2+ detected wells, as a reference:
+# within-bottle SD of Ct among detected wells, against the standards' SD
+bw <- data.table(bottle = o$qpcr_sample_idx[det], ct = o$qpcr_ct[det], late = late_by[det] > 2)
+bsd <- bw[, .(n = .N, sd = sd(ct), any_late = any(late)), by = bottle][n >= 2]
+sibs_ref <- bsd[, .(bottles = .N, median_within_bottle_ct_sd = median(sd),
+                    share_sd_over_2 = mean(sd > 2)), keyby = .(has_late_well = any_late)]
+fwrite(sibs, file.path(OUT, "late_ct_replicates.csv"))
+fwrite(sibs_ref, file.path(OUT, "late_ct_replicate_sd.csv"))
+print(sibs); print(sibs_ref)
 
 # bottle groups, for part 2
 nw <- tabulate(o$qpcr_sample_idx, N); nd <- tabulate(o$qpcr_sample_idx[det], N)
