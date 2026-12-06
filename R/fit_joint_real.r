@@ -132,7 +132,7 @@ if (file.exists(file.path(OUT, "fit_prior.rds"))) {
   ggsave(file.path(OUT, "prior_pred.png"),
          plot_prior_pred(readRDS(file.path(OUT, "fit_prior.rds")), post,
                          sprintf("Real data, prior predictive; blue: %s posterior predictive", MODE_LABEL[[post$mode]])),
-         width = 10, height = 8, dpi = 150, bg = "white")
+         width = 10, height = 13, dpi = 150, bg = "white")
 }
 for (m in names(res)) {
   r <- res[[m]]

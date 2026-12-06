@@ -49,6 +49,14 @@
 //   det_pdf, det_size  with use_ppc = 1: predictive density of the detected
 //                    perpendicular distances and probability of each detected
 //                    group-size bin, per line-transect species
+//   log_lik_*        with use_log_lik = 1: the likelihood terms one data point
+//                    at a time, for LOO (R/loo_joint.r): log_lik_qpcr per
+//                    field well, log_lik_std per qPCR standard (estimated
+//                    curves only), log_lik_mb per metabarcoding replicate,
+//                    log_lik_det per detection (stacked as det_x), log_lik_seg
+//                    per line-transect species and segment. They are computed
+//                    whatever use_edna and use_visual are, and with both on
+//                    they sum to the model block's likelihood
 //
 // Switches (data):
 //   use_edna = 0    drop the eDNA likelihood (visual-only fit)
@@ -239,6 +247,7 @@ data {
   matrix[N_pred, D1] pred_coords;          // normalised by the domain
   matrix[N_pred, K_bathy] B_bathy_pred;
   int<lower=0, upper=1> use_ppc;           // detected distance and group-size summaries
+  int<lower=0, upper=1> use_log_lik;       // pointwise log-likelihoods (LOO)
 }
 
 transformed data {
@@ -572,6 +581,51 @@ generated quantities {
       det_pdf[l] = (pdf / tot)';
       det_size[l] = rep_row_vector(0, n_kbin_max);
       det_size[l, 1:nkb] = (sz / tot)';
+    }
+  }
+
+  // Pointwise log-likelihoods (use_log_lik = 1): the model block's terms, one
+  // data point at a time
+  vector[use_log_lik * N_qpcr_long] log_lik_qpcr;
+  vector[use_log_lik * qpcr_curve_model * N_std] log_lik_std;
+  vector[use_log_lik * N_mb_long] log_lik_mb;
+  vector[use_log_lik * n_det_total] log_lik_det;
+  matrix[use_log_lik * L, n_seg] log_lik_seg;
+  if (use_log_lik == 1) {
+    if (qpcr_curve_model == 0) {
+      log_lik_qpcr = edna_qpcr_loglik_offset(qpcr_sample_idx, qpcr_detect, qpcr_ct,
+                                             log_lambda_edna[, 1], qpcr_log_offset,
+                                             alpha_ct, beta_ct, kappa,
+                                             gamma0_ct, gamma1_ct, sigma0_ct, ct_sd_cond, ct_mean_cond);
+    } else {
+      real kappa_q = inv_logit(logit_kappa_est[1]);
+      log_lik_qpcr = edna_qpcr_plate_loglik(qpcr_detect, qpcr_ct,
+                       log_lambda_edna[qpcr_sample_idx, 1] + qpcr_log_offset, qpcr_plate_idx,
+                       alpha_ct_plate, beta_ct_plate, kappa_q,
+                       gamma0_ct_est[1], gamma1_ct_est[1], sigma0_ct_est[1], ct_sd_cond, ct_mean_cond);
+      log_lik_std = edna_qpcr_plate_loglik(std_detect, std_ct, std_log_copies, std_plate_idx,
+                      alpha_ct_plate, beta_ct_plate, kappa_q,
+                      gamma0_ct_est[1], gamma1_ct_est[1], sigma0_ct_est[1], ct_sd_cond, ct_mean_cond);
+    }
+    log_lik_mb = edna_mb_loglik_amp(mb_sample_idx, mb_reads, mb_total,
+                                    log_lambda_edna, mb_log_offset, rep_vector(0, S + 1),
+                                    beta0_phi, gamma0_phi, gamma1_phi, mb_pi_form);
+    for (l in 1:L) {
+      int n_l = n_det[l];
+      if (n_l > 0) {
+        array[n_l] int db = segment(det_bft, det_start[l], n_l);
+        log_lik_det[det_start[l]:(det_start[l] + n_l - 1)] = lt_detection_loglik(
+          segment(det_x, det_start[l], n_l), segment(det_s, det_start[l], n_l), w[l],
+          use_size_covar[l], det_key[l], log_sigma_bft[l][db], beta_size[l],
+          s_centre[l], b_hr[l], group_size_dist[l], mu_s[l], phi_s[l], mu_log_s[l], sigma_log_s[l],
+          esw_bft[l][db]);
+      }
+      log_lik_seg[l] = (use_nb[l] == 1
+        ? lt_segment_loglik_nb(seg_count[l], seg_l, log_lambda_seg[, lt_species_idx[l]],
+                               log(mean_group_size[l]), esw_bft[l][seg_bft],
+                               inv_square(inv_sqrt_phi_nb[nb_pos[l]]))
+        : lt_segment_loglik(seg_count[l], seg_l, log_lambda_seg[, lt_species_idx[l]],
+                            log(mean_group_size[l]), esw_bft[l][seg_bft]))';
     }
   }
 }

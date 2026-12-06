@@ -116,13 +116,22 @@ job() {
     #   into the same folder, where it is drawn against the visual fit
     jreal_prior)
       MODES=prior OUT=outputs/joint/real_b1 Rscript R/fit_joint_real.r ;;
-    # jgq_<mode>: the grid and predictive checks added to a finished
-    #   jreal_<mode>_ctcond fit from its chain CSVs (minutes)
+    # jgq_<mode>[_ctmean]: the grid and predictive checks added to a finished
+    #   jreal_<mode>_ctcond (default) or jreal_<mode>_ctmean fit from its chain
+    #   CSVs (minutes)
     jgq_*)
-      [[ $1 =~ ^jgq_(edna|visual|joint|joint_conv)$ ]] ||
-        { echo "bad job name $1 (jgq_<edna|visual|joint|joint_conv>)"; exit 2; }
-      MODE=${BASH_REMATCH[1]} CSV_DIR=outputs/joint/real_ctcond/csv_${BASH_REMATCH[1]} \
-        OUT=outputs/joint/real_ctcond Rscript R/gq_joint.r ;;
+      [[ $1 =~ ^jgq_(edna|visual|joint|joint_conv)(_ctcond|_ctmean)?$ ]] ||
+        { echo "bad job name $1 (jgq_<edna|visual|joint|joint_conv>[_ctcond|_ctmean])"; exit 2; }
+      dir=outputs/joint/real${BASH_REMATCH[2]:-_ctcond}
+      MODE=${BASH_REMATCH[1]} CSV_DIR=$dir/csv_${BASH_REMATCH[1]} OUT=$dir Rscript R/gq_joint.r ;;
+    # jloo_<set>: PSIS-LOO of the finished fits in outputs/joint/real_<set>
+    #   from their chain CSVs, by point and by group (R/loo_joint.r; 4 cores,
+    #   minutes to an hour)
+    jloo_*)
+      [[ $1 =~ ^jloo_(ctcond|ctmean)$ ]] || { echo "bad job name $1 (jloo_<ctcond|ctmean>)"; exit 2; }
+      dir=outputs/joint/real_${BASH_REMATCH[1]}
+      UNIT=point OUT=$dir Rscript R/loo_joint.r
+      UNIT=group OUT=$dir Rscript R/loo_joint.r ;;
     # cmpgrid_s1_<mode>: seed 1 (sea state) refitted with the prediction grid
     #   and predictive checks, on the laptop's seed-1 dataset (copy it to
     #   outputs/joint/sim_sea_s1_mac.rds first; the same seed simulates other
@@ -246,7 +255,8 @@ stage 6  (real data; 12 cores; visual ~20 h, eDNA and joint ~37 h on a busy stat
          launch jreal_<mode>_ctcond for the Ct SD bounded at low copies
 maps and predictive checks: cmpgrid_s1_<mode> (seed 1 with the grid; 4 cores, 1-28 h),
          jreal_visual_b1 (b >= 1; 4 cores, ~21 h), jreal_prior (4 cores, hours),
-         jgq_<mode> (after jreal_<mode>_ctcond; minutes)
+         jgq_<mode>[_ctmean] (after jreal_<mode>_ctcond or _ctmean; minutes),
+         jloo_<ctcond|ctmean> (after those fits; 4 cores, minutes to an hour)
 not in a stage (needs the ROADMAP_2026-10-21 section 5 data): expl_edna_real
 EOF
     ;;

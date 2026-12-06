@@ -209,5 +209,5 @@ if (file.exists(file.path(OUT, "fit_prior.rds"))) {
   rp <- readRDS(file.path(OUT, "fit_prior.rds"))
   ggsave(file.path(OUT, "prior_pred.png"),
          plot_prior_pred(rp, res[["joint"]], sprintf("Prior predictive (seed %d%s); blue: joint posterior predictive", SEED, sea_lab)),
-         width = 10, height = 8, dpi = 150, bg = "white")
+         width = 10, height = 13, dpi = 150, bg = "white")
 }

@@ -32,8 +32,14 @@
 #      with b on both sides of 1.
 #   5. With b_min = 1 the log density differs from BASE_REF's by exactly the
 #      bound's log Jacobian, log(log b), in the joint and the visual models.
+#   6. Pointwise log-likelihoods (use_log_lik = 1): at each point, the sum of
+#      log_lik_qpcr, log_lik_std, log_lik_mb, log_lik_det and log_lik_seg
+#      equals the log density with both likelihoods on minus that with both
+#      off, on the data of checks 1 (every option off), 2 (Beaufort,
+#      visibility, NB) and 3 (the eDNA options); and log_lik_seg equals R's
+#      dpois() on check 1's data.
 #   The prediction grid and predictive summaries are generated quantities
-#   only, so they do not enter these checks.
+#   only, so they do not enter checks 1-5.
 #
 #   Rscript tests/joint_exactness.R
 # Env: BASE_REF (git ref of the joint model before the NB and visibility
@@ -72,7 +78,7 @@ d_old <- d_new[setdiff(names(d_new), c("use_nb", "prior_nb_inv_sqrt_sd", "use_vi
                                        "prior_logit_kappa", "ct_sd_cond", "ct_mean_cond", "mb_pi_form",
                                        "K_zdepth", "B_zdepth",
                                        "prior_beta_zdepth_sig", "b_min", "N_pred", "pred_coords",
-                                       "B_bathy_pred", "use_ppc"))]
+                                       "B_bathy_pred", "use_ppc", "use_log_lik"))]
 d_vis <- format_stan_data_joint(sim1, use_edna = 0L, bft_species = "pwsd", vis_species = "pwsd",
                                 nb_species = "pwsd", M_max = 64L)
 stopifnot(all(d_vis$use_bft_covar == c(0L, 1L)), all(d_vis$use_nb == c(0L, 1L)),
@@ -299,6 +305,39 @@ d5 <- vapply(pos4, function(p) c(joint = lp(f4_b1, p) - lp(f4_old, p) - log(p$lo
 cat(sprintf("5. b_min = 1 vs %s + log(log b), %d points with b > 1: max |difference| joint %.2e, visual %.2e\n",
             BASE_REF, length(pos4), max(abs(d5["joint", ])), max(abs(d5["visual", ]))))
 if (max(abs(d5)) > TOL) { cat("   FAIL\n"); fail <- TRUE }
+
+# ---- 6. Pointwise log-likelihoods sum to the likelihood --------------------
+ll_names <- c("log_lik_qpcr", "log_lik_std", "log_lik_mb", "log_lik_det", "log_lik_seg")
+gq_at <- function(f, p) f$constrain_variables(f$unconstrain_variables(p), transformed_parameters = TRUE,
+                                              generated_quantities = TRUE)
+check_ll <- function(d, jit) {
+  d_on  <- modifyList(d, list(use_edna = 1L, use_visual = 1L, use_log_lik = 1L))
+  d_off <- modifyList(d, list(use_edna = 0L, use_visual = 0L, use_log_lik = 1L))
+  p_init <- drop_empty(joint_init(d_on)())
+  f_on <- carrier(m_new, d_on, p_init); f_off <- carrier(m_new, d_off, p_init)
+  vapply(seq_len(N_POINTS), function(k) {
+    p <- jit(p_init); v <- gq_at(f_on, p)
+    lp(f_on, p) - lp(f_off, p) - sum(vapply(ll_names, function(x) sum(v[[x]]), 0))
+  }, numeric(1))
+}
+d6 <- c(options_off = max(abs(check_ll(d_new, function(p) jitter(p, 1:d_new$S, seq_len(d_new$L))))),
+        visual_options = max(abs(check_ll(d_vis, function(p) jitter(p, d_vis$lt_species_idx, seq_len(d_vis$L))))),
+        edna_options = max(abs(check_ll(d3, jitter3))))
+# per segment, Poisson counts: log_lik_seg against dpois at the model's mean
+d_ll <- modifyList(d_new, list(use_log_lik = 1L))
+p6 <- drop_empty(joint_init(d_ll)()); f6 <- carrier(m_new, d_ll, p6)
+seg6 <- vapply(seq_len(N_POINTS), function(k) {
+  v <- gq_at(f6, jitter(p6, 1:d_ll$S, seq_len(d_ll$L)))
+  max(vapply(seq_len(d_ll$L), function(l) {
+    esw <- matrix(v$esw_bft, d_ll$L)[l, d_ll$seg_bft]
+    mu <- exp(v$log_lambda_seg[, d_ll$lt_species_idx[l]] - log(v$mean_group_size[l]) +
+              log(2 * d_ll$seg_l * esw))
+    max(abs(matrix(v$log_lik_seg, d_ll$L)[l, ] - dpois(matrix(d_ll$seg_count, d_ll$L)[l, ], mu, log = TRUE)))
+  }, 0))
+}, numeric(1))
+cat(sprintf("6. pointwise log-likelihoods vs the likelihood, max |difference| over %d points: options off %.2e, visual options %.2e, eDNA options %.2e; log_lik_seg vs dpois %.2e\n",
+            N_POINTS, d6[1], d6[2], d6[3], max(seg6)))
+if (max(d6) > 1e-6 || max(seg6) > 1e-6) { cat("   FAIL\n"); fail <- TRUE }
 
 if (fail) { cat("\nJOINT EXACTNESS FAILED\n"); quit(status = 1) }
 cat("\nJOINT EXACTNESS PASSED\n")

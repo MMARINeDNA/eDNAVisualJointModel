@@ -218,6 +218,9 @@ joint_field_agreement <- function(sim, max_km = 10) {
 #                         maps. NULL = none
 #   use_ppc               1 = the detected-distance and group-size predictive
 #                         summaries in the generated quantities
+#   use_log_lik           1 = the pointwise log-likelihoods (log_lik_qpcr,
+#                         log_lik_std, log_lik_mb, log_lik_det, log_lik_seg) in
+#                         the generated quantities, for LOO (R/loo_joint.r)
 #   The hazard-rate shape's lower bound comes from each species' b_min in
 #   sp_params (format_stan_data_visual(); default 1).
 #
@@ -244,7 +247,7 @@ format_stan_data_joint <- function(sim, use_edna = 1L, use_visual = 1L,
                                    ct_mean = c("expected", "conditional"),
                                    mb_pi = c("SheltonEtAl2026_ModelB", "KachelEtAl_bbqm"),
                                    junk_noise_dist = NULL,
-                                   pred = NULL, use_ppc = 1L,
+                                   pred = NULL, use_ppc = 1L, use_log_lik = 0L,
                                    HSGP_M = NULL, HSGP_C = c(1.5, 1.5),
                                    M_max = GP_BASIS_BUDGET) {
   qpcr_curve <- match.arg(qpcr_curve); zdepth <- match.arg(zdepth); ct_sd <- match.arg(ct_sd)
@@ -417,7 +420,8 @@ format_stan_data_joint <- function(sim, use_edna = 1L, use_visual = 1L,
     b_min = as.array(pick("b_min")),
     # prediction grid and predictive summaries (generated quantities only)
     N_pred = nrow(pred), pred_coords = matrix(norm(pred[, c("X", "Y")]), nrow(pred), 2),
-    B_bathy_pred = matrix(B_pred, nrow(pred), ed$K_bathy), use_ppc = as.integer(use_ppc)
+    B_bathy_pred = matrix(B_pred, nrow(pred), ed$K_bathy), use_ppc = as.integer(use_ppc),
+    use_log_lik = as.integer(use_log_lik)
   )
   attr(sd, "gp_prior") <- gp_prior
   attr(sd, "species") <- sp_all
