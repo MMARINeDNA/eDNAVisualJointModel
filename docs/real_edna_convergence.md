@@ -11,8 +11,7 @@ number-sections: true
 > metabarcoding of the MURI bottles, restricted to the 35°N study domain.
 > **None of the real eDNA-only or joint fits has converged**, so their
 > parameter values are not results. They are quoted only to show *how* the
-> fits fail. Two runs are still pending: a metabarcoding-only fit and the
-> per-chain check of the latest fit (Section 6).
+> fits fail. One run is still pending: a metabarcoding-only fit (Section 6).
 
 # The problem in one paragraph
 
@@ -103,7 +102,33 @@ from each folder's `real_params.csv`):
   disagree below it.
 - **`_ctmean` (fix A):** the same terms, still stuck: hake
   `theta_bottle[1]` R-hat 2.09 (ESS 5.3), `gamma0_ct_est[1]` R-hat 2.32 (ESS
-  5.0), `gamma1_ct_est[1]` R-hat 2.10 (ESS 5.3).
+  5.0), `gamma1_ct_est[1]` R-hat 2.10 (ESS 5.3). Per-chain means, from
+  `outputs/joint/real_ctmean/late_ct_chains.csv`:
+
+  | Chain | 1 | 2 | 3 | 4 |
+  |---|---|---|---|---|
+  | hake bottle-noise CV | 1.16 | 1.15 | 1.28 | 1.43 |
+  | Ct SD at 1 copy (cycles) | 4.65 | 4.90 | 3.75 | 2.24 |
+  | Ct SD at 10 copies (cycles) | 0.647 | 0.651 | 0.627 | 0.602 |
+
+  The same spread as before. Fix A did not move the chains together.
+- **Log density by chain.** In both fits, the chain with the largest
+  bottle noise and the smallest Ct SD at one copy (chain 4) also sits at the
+  highest log posterior density (`lp__`, mean over draws, same files):
+
+  | Fit | Chain 1 | Chain 2 | Chain 3 | Chain 4 |
+  |---|---|---|---|---|
+  | `_ctcond` | −25438 | −25373 | −25333 | −25136 |
+  | `_ctmean` | −25399 | −25440 | −25335 | −25197 |
+
+  Within each chain, the mean `lp__` of the first and second halves of the
+  draws are close (columns `lp_first_half` and `lp_second_half`), much closer
+  than the chains are to each other, so no chain is still drifting.
+  The chains are not exploring one wide ridge together: each is held in its
+  own region, and the regions differ in density by far more than the
+  draws within a chain do. Chain 4's region is the most probable of the
+  four found, but this does not show that it is the posterior mode, nor
+  that four chains have found every region.
 - **In every fit,** the hake length-scales sit at the basis floor on both
   axes (`real_floor.csv` in each folder).
 
@@ -218,9 +243,6 @@ Sources:
   field. If hake then converges, the qPCR noise model is the cause. If it
   doesn't, the hake field itself (length-scale at the floor, depth smooth)
   is part of the problem.
-- **Per-chain check of the fix-A chains** (job `jlatect_ctmean`, into
-  `outputs/joint/real_ctmean/late_ct_chains.csv`). This shows where each
-  chain settles on bottle noise and on the Ct SD at 1 and 10 copies.
 
 **Options for the Ct noise**, all within published forms. These are not
 built yet; each would be an opt-in switch in HSGP4eDNA, exact when off.

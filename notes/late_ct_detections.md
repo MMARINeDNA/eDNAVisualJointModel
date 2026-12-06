@@ -169,9 +169,23 @@ Ct noise at low copies. It was meant to stop a low bottle from explaining a
 late well; the replicate wells (above) suggest the late wells are Ct noise
 within a bottle, and the chains still disagree on how large that noise is.
 
-**What this does not show:** where each chain settles. The `_ctcond` table
-above came from the chain CSVs (`R/check_late_ct.r`, part 2); the
-`_ctmean` chain CSVs are still on stats3
-(`outputs/joint/real_ctmean/csv_<mode>`) and that check has not been run on
-them. Nor does it show whether the hake length-scale floor is a second,
-separate cause.
+**Where each fix-A chain settles** (eDNA only; `R/check_late_ct.r` part 2,
+stats3 job `jlatect_ctmean`, `outputs/joint/real_ctmean/late_ct_chains.csv`):
+
+| Chain | 1 | 2 | 3 | 4 |
+|---|---|---|---|---|
+| hake bottle-noise CV | 1.16 | 1.15 | 1.28 | 1.43 |
+| Ct SD at 1 copy (cycles) | 4.65 | 4.90 | 3.75 | 2.24 |
+| Ct SD at 10 copies (cycles) | 0.65 | 0.65 | 0.63 | 0.60 |
+| mean hake log bottle effect, bottles with a well > 2 cycles late | −1.48 | −1.45 | −1.83 | −2.55 |
+| mean `lp__` | −25399 | −25440 | −25335 | −25197 |
+
+The spread is the same as without fix A. In both fits the chain with the
+largest bottle noise and smallest Ct SD at one copy has the highest mean
+`lp__` (`_ctcond`: −25136 for chain 4 against −25438 to −25333 for the
+others, `outputs/joint/real_ctcond/late_ct_chains.csv`). Within each chain
+the two halves' mean `lp__` are close, so the chains are each held in their
+own region rather than drifting.
+
+**What this does not show:** whether chain 4's region is the posterior mode,
+or whether the hake length-scale floor is a second, separate cause.
