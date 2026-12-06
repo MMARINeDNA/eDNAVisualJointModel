@@ -6,7 +6,8 @@ date: "2026-12-02"
 **Real data:** 2019 hake qPCR (MURI), 35°N study domain. Every number
 below comes from a file named next to it, written by `R/check_late_ct.r`
 (`outputs/joint/real_ctcond/late_ct_*.csv`) or by `R/fit_joint_real.r`
-(`outputs/joint/real_ctcond/real_runs.csv`).
+(`outputs/joint/real_ctcond/real_runs.csv`, and for the fix-A re-fits
+`outputs/joint/real_ctmean/real_{runs,params,floor}.csv`).
 
 ## The problem
 
@@ -130,4 +131,47 @@ joint model now pins that commit. The joint model takes it as
 The default, `"expected"`, leaves the model as it was
 (`tests/joint_exactness.R`). The re-fits are the stats3 jobs
 `jreal_edna_ctmean` and `jreal_joint_conv_ctmean` (`tools/stats3_reruns.sh`).
-They have not been run yet.
+
+## Fix A did not make the fits converge
+
+**Real data**, same data and filters as above. The two re-fits ran on stats3
+from 2026-12-03 with 4 chains, 1000 warm-up + 1000 draws, seed 42,
+`adapt_delta` 0.9, max treedepth 12, CmdStan 2.38.0, HSGP4eDNA `5852dd0`
+(v1.16), Ct SD and Ct mean both `conditional`, qPCR curves estimated,
+sampling-depth smooth, non-centred junk noise, ModelB read share, basis
+budget 800. Neither converged. From `outputs/joint/real_ctmean/real_runs.csv`
+(max R-hat over the hyperparameters), with the `_ctcond` fits from
+`outputs/joint/real_ctcond/real_runs.csv` for comparison:
+
+| Fit | Divergences | Treedepth hits | Min E-BFMI | Max R-hat, Ct mean at expected copies (`_ctcond`) | Max R-hat, fix A (`_ctmean`) |
+|---|---|---|---|---|---|
+| eDNA only | 0 | 0 | 0.578 | 2.66 | **2.32** |
+| joint, free conversion factors | 0 | 0 | 0.533 | 1.72 | **2.16** |
+
+(Divergences, treedepth hits and E-BFMI are the `_ctmean` fits.)
+
+The terms that do not mix are the same as before
+(`outputs/joint/real_ctmean/real_params.csv`; R-hat and bulk ESS):
+
+| Term | eDNA only | joint, free conversion |
+|---|---|---|
+| hake bottle-noise `theta_bottle[1]` | 2.09, ESS 5.3 | 1.70, ESS 6.4 |
+| Ct SD at low copies, `gamma0_ct_est[1]` | 2.32, ESS 5.0 | 2.16, ESS 5.2 |
+| Ct SD at low copies, `gamma1_ct_est[1]` | 2.10, ESS 5.3 | 1.79, ESS 5.9 |
+
+The hake length-scales sit at the basis floor on both axes in both fits,
+and in the joint fit so do humpback's and PWSD's
+(`outputs/joint/real_ctmean/real_floor.csv`). The visual-side terms of the
+joint fit mix well.
+
+So fix A, by itself, does not remove the trade-off between bottle noise and
+Ct noise at low copies. It was meant to stop a low bottle from explaining a
+late well; the replicate wells (above) suggest the late wells are Ct noise
+within a bottle, and the chains still disagree on how large that noise is.
+
+**What this does not show:** where each chain settles. The `_ctcond` table
+above came from the chain CSVs (`R/check_late_ct.r`, part 2); the
+`_ctmean` chain CSVs are still on stats3
+(`outputs/joint/real_ctmean/csv_<mode>`) and that check has not been run on
+them. Nor does it show whether the hake length-scale floor is a second,
+separate cause.
