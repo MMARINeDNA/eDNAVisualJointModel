@@ -95,6 +95,11 @@ job() {
     #      jreal_<mode>_ctmean: also the Ct mean at the copies given detection
     #      (CT_MEAN=conditional, HSGP4eDNA v1.16; notes/late_ct_detections.md),
     #      into outputs/joint/real_ctmean, keeping the chain CSVs there
+    #      jreal_edna_mbonly: eDNA only with the field qPCR wells dropped
+    #      (EDNA_DATA=mb; metabarcoding only), into outputs/joint/real_mbonly
+    jreal_edna_mbonly)
+      MODES=edna EDNA_DATA=mb OUT=outputs/joint/real_mbonly \
+        CSV_DIR=outputs/joint/real_mbonly/csv_edna Rscript R/fit_joint_real.r ;;
     jreal_*)
       [[ $1 =~ ^jreal_(edna|visual|joint|joint_conv)(_ctcond|_ctmean)?$ ]] ||
         { echo "bad job name $1 (jreal_<edna|visual|joint|joint_conv>[_ctcond|_ctmean])"; exit 2; }
@@ -124,6 +129,12 @@ job() {
         { echo "bad job name $1 (jgq_<edna|visual|joint|joint_conv>[_ctcond|_ctmean])"; exit 2; }
       dir=outputs/joint/real${BASH_REMATCH[2]:-_ctcond}
       MODE=${BASH_REMATCH[1]} CSV_DIR=$dir/csv_${BASH_REMATCH[1]} OUT=$dir Rscript R/gq_joint.r ;;
+    # jlatect_<set>: R/check_late_ct.r on the eDNA-only chains of
+    #   outputs/joint/real_<set> (per-chain bottle noise and Ct SD; 1 core, minutes)
+    jlatect_*)
+      [[ $1 =~ ^jlatect_(ctcond|ctmean)$ ]] || { echo "bad job name $1 (jlatect_<ctcond|ctmean>)"; exit 2; }
+      dir=outputs/joint/real_${BASH_REMATCH[1]}
+      CSV_DIR=$dir/csv_edna OUT=$dir Rscript R/check_late_ct.r ;;
     # jloo_<set>: PSIS-LOO of the finished fits in outputs/joint/real_<set>
     #   from their chain CSVs, by point and by group (R/loo_joint.r; 4 cores,
     #   minutes to an hour)
@@ -252,11 +263,13 @@ stage 4  (~14 cores; hours)                      $(echo $STAGE4)
 stage 5  (after 3 and 4; minutes)                $STAGE5
 stage 6  (real data; 12 cores; visual ~20 h, eDNA and joint ~37 h on a busy stats3)
                                                  $(echo $STAGE6)
-         launch jreal_<mode>_ctcond for the Ct SD bounded at low copies
+         launch jreal_<mode>_ctcond for the Ct SD bounded at low copies,
+         jreal_edna_mbonly for eDNA only without the field qPCR (4 cores, ~a day)
 maps and predictive checks: cmpgrid_s1_<mode> (seed 1 with the grid; 4 cores, 1-28 h),
          jreal_visual_b1 (b >= 1; 4 cores, ~21 h), jreal_prior (4 cores, hours),
          jgq_<mode>[_ctmean] (after jreal_<mode>_ctcond or _ctmean; minutes),
-         jloo_<ctcond|ctmean> (after those fits; 4 cores, minutes to an hour)
+         jloo_<ctcond|ctmean> (after those fits; 4 cores, minutes to an hour),
+         jlatect_<ctcond|ctmean> (per-chain late-Ct check; 1 core, minutes)
 not in a stage (needs the ROADMAP_2026-10-21 section 5 data): expl_edna_real
 EOF
     ;;

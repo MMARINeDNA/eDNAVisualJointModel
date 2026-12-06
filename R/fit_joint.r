@@ -93,7 +93,10 @@ edna_field_start <- function(sd, mu_junk, log_conv_free = sd$prior_log_conv_mu) 
     y[is.na(y)] <- if (all(is.na(y))) sd$prior_mu_sp_mu[s] else min(y, na.rm = TRUE) - 1
     out$mu[s] <- mean(y); out$sigma[s] <- max(sd(y), 0.5)
     A <- sweep(PHI, 2, sqrt_spd(out$sigma[s], rho0), `*`)
-    out$z[s, ] <- t(A) %*% solve(tcrossprod(A) + diag(0.25, N), y - out$mu[s])
+    # rounded: R's BLAS (e.g. multithreaded Accelerate on the Mac) can change
+    # the last digits from run to run, and HMC turns that into different
+    # chains, so the same seed would not give the same fit
+    out$z[s, ] <- signif(t(A) %*% solve(tcrossprod(A) + diag(0.25, N), y - out$mu[s]), 10)
   }
   out
 }
@@ -185,6 +188,7 @@ real_stan_data <- function(real, mode, opts, conv_free = c("humpback", "pwsd"), 
                                qpcr_curve = opts$qpcr_curve, zdepth = opts$zdepth, ct_sd = opts$ct_sd,
                                ct_mean = if (is.null(opts$ct_mean)) "expected" else opts$ct_mean,
                                mb_pi = if (is.null(opts$mb_pi)) "SheltonEtAl2026_ModelB" else opts$mb_pi,
+                               edna_data = if (is.null(opts$edna_data)) "all" else opts$edna_data,
                                junk_noise_dist = opts$junk_noise_dist, M_max = opts$M_max, ...)
   sd$b_min <- as.array(rep(0, sd$L))
   sd

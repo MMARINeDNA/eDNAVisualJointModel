@@ -24,7 +24,8 @@
 #      "fixed"), ZDEPTH ("smooth" or "none"), CT_SD ("expected" or
 #      "conditional"), CT_MEAN ("expected" or "conditional": the Ct mean at
 #      the copies given detection, HSGP4eDNA v1.16), MB_PI
-#      ("SheltonEtAl2026_ModelB" or "KachelEtAl_bbqm"), JUNK_NOISE_DIST (2
+#      ("SheltonEtAl2026_ModelB" or "KachelEtAl_bbqm"), EDNA_DATA ("all", or "mb":
+#      the field qPCR wells dropped, metabarcoding only), JUNK_NOISE_DIST (2
 #      non-centred, 1 centred), CONV_FREE
 #      (default "humpback,pwsd"), M_MAX (basis budget; 800), CHAINS, WARMUP,
 #      SAMPLE (4 x 1000/1000), ADAPT_DELTA (0.9), TREEDEPTH (12), REFRESH
@@ -47,7 +48,8 @@ MODES <- strsplit(Sys.getenv("MODES", "edna,visual,joint_conv"), ",")[[1]]
 CONV_FREE <- strsplit(Sys.getenv("CONV_FREE", "humpback,pwsd"), ",")[[1]]
 OPTS <- list(qpcr_curve = Sys.getenv("QPCR_CURVE", "estimated"), zdepth = Sys.getenv("ZDEPTH", "smooth"),
              ct_sd = Sys.getenv("CT_SD", "expected"), ct_mean = Sys.getenv("CT_MEAN", "expected"),
-             mb_pi = Sys.getenv("MB_PI", "SheltonEtAl2026_ModelB"), junk_noise_dist = env_int("JUNK_NOISE_DIST", "2"),
+             mb_pi = Sys.getenv("MB_PI", "SheltonEtAl2026_ModelB"),
+             edna_data = Sys.getenv("EDNA_DATA", "all"), junk_noise_dist = env_int("JUNK_NOISE_DIST", "2"),
              M_max = env_int("M_MAX", as.character(GP_BASIS_BUDGET)))
 OUT <- Sys.getenv("OUT", "outputs/joint/real")
 dir.create(OUT, showWarnings = FALSE, recursive = TRUE)

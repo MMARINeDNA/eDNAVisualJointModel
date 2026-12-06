@@ -194,6 +194,10 @@ joint_field_agreement <- function(sim, max_km = 10) {
 #                         or "KachelEtAl_bbqm" (the other categories at their
 #                         mean copies; HSGP4eDNA's default from v1.15). Every
 #                         amplification weight is 1 (MarVer1)
+#   edna_data             "all" (qPCR and metabarcoding) or "mb" (the field
+#                         qPCR wells dropped, metabarcoding only; the qPCR
+#                         standards are kept, so the curves are still
+#                         estimated, but they no longer touch the field)
 #   junk_noise_dist       1 = centred gamma (HSGP4eDNA's default), 2 =
 #                         non-centred lognormal; NULL keeps the default. The
 #                         centred form mixes badly when the junk spread is near
@@ -246,12 +250,13 @@ format_stan_data_joint <- function(sim, use_edna = 1L, use_visual = 1L,
                                    ct_sd = c("expected", "conditional"),
                                    ct_mean = c("expected", "conditional"),
                                    mb_pi = c("SheltonEtAl2026_ModelB", "KachelEtAl_bbqm"),
+                                   edna_data = c("all", "mb"),
                                    junk_noise_dist = NULL,
                                    pred = NULL, use_ppc = 1L, use_log_lik = 0L,
                                    HSGP_M = NULL, HSGP_C = c(1.5, 1.5),
                                    M_max = GP_BASIS_BUDGET) {
   qpcr_curve <- match.arg(qpcr_curve); zdepth <- match.arg(zdepth); ct_sd <- match.arg(ct_sd)
-  ct_mean <- match.arg(ct_mean); mb_pi <- match.arg(mb_pi)
+  ct_mean <- match.arg(ct_mean); mb_pi <- match.arg(mb_pi); edna_data <- match.arg(edna_data)
   dom    <- sim$meta$domain
   lt     <- sim$meta$lt_species
   sp_all <- names(sim$edna$meta$sp_names)            # hake, humpback, pwsd
@@ -266,6 +271,11 @@ format_stan_data_joint <- function(sim, use_edna = 1L, use_visual = 1L,
   ed$ct_sd_cond <- as.integer(ct_sd == "conditional")
   ed$ct_mean_cond <- as.integer(ct_mean == "conditional")
   ed$mb_pi_form <- if (mb_pi == "SheltonEtAl2026_ModelB") 1L else 2L
+  if (edna_data == "mb") {          # no field qPCR wells
+    ed$N_qpcr_long <- 0L
+    ed$qpcr_sample_idx <- ed$qpcr_detect <- ed$qpcr_plate_idx <- integer(0)
+    ed$qpcr_ct <- ed$qpcr_log_dilution <- numeric(0)
+  }
   if (!is.null(junk_noise_dist)) {
     stopifnot(junk_noise_dist %in% 1:2)
     ed$junk_noise_dist <- as.integer(junk_noise_dist)
