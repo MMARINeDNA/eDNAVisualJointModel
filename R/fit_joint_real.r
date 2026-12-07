@@ -30,7 +30,8 @@
 #      the field qPCR wells dropped, metabarcoding only), JUNK_NOISE_DIST (2
 #      non-centred, 1 centred), CONV_FREE
 #      (default "humpback,pwsd"), M_MAX (basis budget; 800), CHAINS, WARMUP,
-#      SAMPLE (4 x 1000/1000), ADAPT_DELTA (0.9), TREEDEPTH (12), REFRESH
+#      SAMPLE (4 x 1000/1000), SEED (the sampler seed, which also sets the
+#      starting values; default 42), ADAPT_DELTA (0.9), TREEDEPTH (12), REFRESH
 #      (100), OUT (outputs/joint/real), CSV_DIR (keep the CmdStan chain CSVs
 #      there; default: a temporary folder, deleted at the end), GRID_KM
 #      (prediction grid over water, data/processed/pred_grid_real_<km>km.rds
@@ -55,6 +56,7 @@ OPTS <- list(qpcr_curve = Sys.getenv("QPCR_CURVE", "estimated"), zdepth = Sys.ge
              edna_data = Sys.getenv("EDNA_DATA", "all"), junk_noise_dist = env_int("JUNK_NOISE_DIST", "2"),
              M_max = env_int("M_MAX", as.character(GP_BASIS_BUDGET)))
 OUT <- Sys.getenv("OUT", "outputs/joint/real")
+SEED <- env_int("SEED", "42")
 dir.create(OUT, showWarnings = FALSE, recursive = TRUE)
 CSV_DIR <- Sys.getenv("CSV_DIR", "")
 GRID_KM <- as.numeric(Sys.getenv("GRID_KM", "20"))
@@ -79,10 +81,10 @@ if (length(MODES) && any(nzchar(MODES))) {
                                    warmup = env_int("WARMUP", "1000"), sample = env_int("SAMPLE", "1000"),
                                    adapt_delta = as.numeric(Sys.getenv("ADAPT_DELTA", "0.9")),
                                    max_treedepth = env_int("TREEDEPTH", "12"),
-                                   refresh = env_int("REFRESH", "100"), seed = 42L,
+                                   refresh = env_int("REFRESH", "100"), seed = SEED,
                                    output_dir = if (nzchar(CSV_DIR)) CSV_DIR,
                                    pred = grid, use_ppc = PPC), OPTS))
-    r$mode <- m; r$opts <- OPTS; r$pred <- grid
+    r$mode <- m; r$opts <- OPTS; r$pred <- grid; r$seed <- SEED
     r$params$mode <- m; r$floor$mode <- m          # fit_joint() labels joint_conv "joint"
     cat(sprintf("%s: %.0f min | divergences %d | treedepth %d | max Rhat %.3f | E-BFMI %s\n",
                 m, r$runtime_min, r$divergences, r$treedepth_hits, r$max_rhat,
@@ -99,7 +101,8 @@ files <- list.files(OUT, "^fit_.*\\.rds$", full.names = TRUE)
 files <- files[basename(files) != "fit_prior.rds"]              # the prior predictive: not in the tables
 if (!length(files)) quit(save = "no")
 res <- lapply(files, readRDS)
-runs <- do.call(rbind, lapply(res, function(r) data.frame(mode = r$mode, runtime_min = r$runtime_min,
+runs <- do.call(rbind, lapply(res, function(r) data.frame(mode = r$mode,
+  seed = if (is.null(r$seed)) 42L else r$seed, runtime_min = r$runtime_min,   # fits before SEED used 42
   divergences = r$divergences, treedepth_hits = r$treedepth_hits, min_ebfmi = min(r$ebfmi), max_rhat = r$max_rhat)))
 params <- do.call(rbind, lapply(res, `[[`, "params"))
 floor  <- do.call(rbind, lapply(res, `[[`, "floor"))

@@ -97,18 +97,21 @@ job() {
     #      into outputs/joint/real_ctmean, keeping the chain CSVs there
     #      jreal_<mode>_ctnu: as _ctmean, with Student-t Ct noise, 3 degrees of
     #      freedom (CT_NU=3, HSGP4eDNA v1.17; Shelton et al. 2022), into
-    #      outputs/joint/real_ctnu, keeping the chain CSVs there
+    #      outputs/joint/real_ctnu, keeping the chain CSVs there;
+    #      jreal_<mode>_ctnu_s<N>: the same with sampler seed N (which also sets
+    #      the starting values), into outputs/joint/real_ctnu_s<N>
     #      jreal_edna_mbonly: eDNA only with the field qPCR wells dropped
     #      (EDNA_DATA=mb; metabarcoding only), into outputs/joint/real_mbonly
     jreal_edna_mbonly)
       MODES=edna EDNA_DATA=mb OUT=outputs/joint/real_mbonly \
         CSV_DIR=outputs/joint/real_mbonly/csv_edna Rscript R/fit_joint_real.r ;;
     jreal_*)
-      [[ $1 =~ ^jreal_(edna|visual|joint|joint_conv)(_ctcond|_ctmean|_ctnu)?$ ]] ||
-        { echo "bad job name $1 (jreal_<edna|visual|joint|joint_conv>[_ctcond|_ctmean|_ctnu])"; exit 2; }
-      if [ "${BASH_REMATCH[2]}" = _ctnu ]; then
-        MODES=${BASH_REMATCH[1]} CT_SD=conditional CT_MEAN=conditional CT_NU=3 OUT=outputs/joint/real_ctnu \
-          CSV_DIR=outputs/joint/real_ctnu/csv_${BASH_REMATCH[1]} Rscript R/fit_joint_real.r
+      [[ $1 =~ ^jreal_(edna|visual|joint|joint_conv)(_ctcond|_ctmean|_ctnu(_s[0-9]+)?)?$ ]] ||
+        { echo "bad job name $1 (jreal_<edna|visual|joint|joint_conv>[_ctcond|_ctmean|_ctnu[_s<N>]])"; exit 2; }
+      if [[ ${BASH_REMATCH[2]} == _ctnu* ]]; then
+        local s=${BASH_REMATCH[3]#_s} dir=outputs/joint/real_ctnu${BASH_REMATCH[3]}
+        MODES=${BASH_REMATCH[1]} CT_SD=conditional CT_MEAN=conditional CT_NU=3 SEED=${s:-42} OUT=$dir \
+          CSV_DIR=$dir/csv_${BASH_REMATCH[1]} Rscript R/fit_joint_real.r
       elif [ "${BASH_REMATCH[2]}" = _ctmean ]; then
         MODES=${BASH_REMATCH[1]} CT_SD=conditional CT_MEAN=conditional OUT=outputs/joint/real_ctmean \
           CSV_DIR=outputs/joint/real_ctmean/csv_${BASH_REMATCH[1]} Rscript R/fit_joint_real.r
@@ -138,7 +141,8 @@ job() {
     # jlatect_<set>: R/check_late_ct.r on the eDNA-only chains of
     #   outputs/joint/real_<set> (per-chain bottle noise and Ct SD; 1 core, minutes)
     jlatect_*)
-      [[ $1 =~ ^jlatect_(ctcond|ctmean|ctnu)$ ]] || { echo "bad job name $1 (jlatect_<ctcond|ctmean|ctnu>)"; exit 2; }
+      [[ $1 =~ ^jlatect_(ctcond|ctmean|ctnu(_s[0-9]+)?)$ ]] ||
+        { echo "bad job name $1 (jlatect_<ctcond|ctmean|ctnu[_s<N>]>)"; exit 2; }
       dir=outputs/joint/real_${BASH_REMATCH[1]}
       CSV_DIR=$dir/csv_edna OUT=$dir Rscript R/check_late_ct.r ;;
     # jloo_<set>: PSIS-LOO of the finished fits in outputs/joint/real_<set>
@@ -149,6 +153,20 @@ job() {
       dir=outputs/joint/real_${BASH_REMATCH[1]}
       UNIT=point OUT=$dir Rscript R/loo_joint.r
       UNIT=group OUT=$dir Rscript R/loo_joint.r ;;
+    # ctnurec_<data>_fit<fit>[_s<N>]: recovery check of the Student-t Ct noise
+    #   on simulated data (R/compare_joint.r, eDNA only): simulate_joint() seed
+    #   N (default 1; one sampling depth, so no depth smooth) with a standard
+    #   curve per plate and fix A (QPCR_PLATES=1, CT_COND=1), Ct noise <data> (t3: Student-t, 3 degrees of
+    #   freedom; norm: normal), fitted with Ct noise <fit>; into
+    #   outputs/joint/ctnu_rec_<data>_fit<fit>_s<N> (4 cores, hours)
+    ctnurec_*)
+      [[ $1 =~ ^ctnurec_(t3|norm)_fit(t3|norm)(_s([0-9]+))?$ ]] ||
+        { echo "bad job name $1 (ctnurec_<t3|norm>_fit<t3|norm>[_s<N>])"; exit 2; }
+      local nu_sim=0 nu_fit=0 s=${BASH_REMATCH[4]:-1}
+      [ "${BASH_REMATCH[1]}" = t3 ] && nu_sim=3
+      [ "${BASH_REMATCH[2]}" = t3 ] && nu_fit=3
+      MODES=edna SEED=$s QPCR_PLATES=1 CT_COND=1 CT_NU_SIM=$nu_sim CT_NU=$nu_fit \
+        OUT=outputs/joint/ctnu_rec_${BASH_REMATCH[1]}_fit${BASH_REMATCH[2]}_s$s Rscript R/compare_joint.r ;;
     # cmpgrid_s1_<mode>: seed 1 (sea state) refitted with the prediction grid
     #   and predictive checks, on the laptop's seed-1 dataset (copy it to
     #   outputs/joint/sim_sea_s1_mac.rds first; the same seed simulates other
@@ -271,13 +289,14 @@ stage 6  (real data; 12 cores; visual ~20 h, eDNA and joint ~37 h on a busy stat
                                                  $(echo $STAGE6)
          launch jreal_<mode>_ctcond for the Ct SD bounded at low copies,
          jreal_<mode>_ctnu (also the conditional Ct mean and Student-t Ct
-         noise, 3 df; 4 cores, ~a day),
+         noise, 3 df; 4 cores, ~a day; jreal_<mode>_ctnu_s<N> with seed N),
          jreal_edna_mbonly for eDNA only without the field qPCR (4 cores, ~a day)
 maps and predictive checks: cmpgrid_s1_<mode> (seed 1 with the grid; 4 cores, 1-28 h),
          jreal_visual_b1 (b >= 1; 4 cores, ~21 h), jreal_prior (4 cores, hours),
          jgq_<mode>[_ctmean] (after jreal_<mode>_ctcond or _ctmean; minutes),
          jloo_<ctcond|ctmean> (after those fits; 4 cores, minutes to an hour),
-         jlatect_<ctcond|ctmean|ctnu> (per-chain late-Ct check; 1 core, minutes)
+         jlatect_<ctcond|ctmean|ctnu[_s<N>]> (per-chain late-Ct check; 1 core, minutes)
+Student-t recovery on simulated data: ctnurec_<t3|norm>_fit<t3|norm>[_s<N>] (eDNA only; 4 cores, hours)
 not in a stage (needs the ROADMAP_2026-10-21 section 5 data): expl_edna_real
 EOF
     ;;

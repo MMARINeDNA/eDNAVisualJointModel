@@ -590,3 +590,42 @@ exit
 ```
 
 Then the `rsync` block in Part 9 from the Mac.
+
+## Part 10: stats2 (a second server, from 2026-12-07)
+
+stats2 (`maths-stats2.st-andrews.ac.uk`) has the same specs as stats3 and is
+reached the same way, through the jump host. The rules in
+`.claude/rules/stats3.md` apply to it too. What differs:
+
+- **Connect:** add it to `~/.ssh/config` like stats3 (Part 1), with
+  `HostName maths-stats2.st-andrews.ac.uk` and `ProxyJump jump`, and put it
+  on the `ControlMaster` line. Then `ssh stats2 exit` opens the shared
+  connection; the first time it asks you to accept the host key.
+- **One checkout:** `/fast_raid/ej45/eDNAVisualJointModel`. Run the launcher
+  from there, in its own tmux session (`SESSION=s2`).
+- **Submodule without a token:** stats2 has no GitHub credentials, so the
+  private HSGP4eDNA comes from a bundle made on the Mac:
+
+  ```bash
+  git -C external/HSGP4eDNA bundle create /tmp/hsgp.bundle HEAD
+  scp /tmp/hsgp.bundle stats2:/fast_raid/ej45/hsgp.bundle
+  ```
+
+  and then on stats2:
+
+  ```bash
+  cd /fast_raid/ej45/eDNAVisualJointModel
+  git submodule init
+  git config submodule.external/HSGP4eDNA.url /fast_raid/ej45/hsgp.bundle
+  git -c protocol.file.allow=always submodule update
+  git submodule sync                     # back to the GitHub URL
+  rm /fast_raid/ej45/hsgp.bundle
+  ```
+
+  After a submodule bump, repeat this with the new commit.
+- **Software:** R and the GDAL stack are installed; the R packages and
+  CmdStan 2.38.0 were installed as in Part 5, with CmdStan in
+  `/fast_raid/ej45/cmdstan` and `CMDSTAN` set in `~/.Renviron` on stats2.
+- **Other users:** stats2 is shared. Check `uptime` before launching and keep
+  our cores within what is free.
+- **Results:** rsync from `stats2:` in place of `stats3:` (Part 9).

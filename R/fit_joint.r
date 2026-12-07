@@ -287,6 +287,13 @@ summarise_joint <- function(fit, sim, sd, mode) {
             sprintf("gp_sigma[%d]", 1:S), sprintf("mu_sp[%d]", 1:S))
   truth_v <- c(vapply(gp, `[[`, 0, "lx"), vapply(gp, `[[`, 0, "ly"),
                vapply(gp, `[[`, 0, "sigma"), vapply(gp, `[[`, 0, "mu"))
+  # Estimated qPCR noise and detection terms (shared across plates), against
+  # simulate_edna_obs()'s qpcr_params: the Ct-SD curve and the detection rate
+  qp <- sim$edna$truth$qpcr_params
+  if (sd$use_edna == 1L && isTRUE(sd$qpcr_curve_model == 1L) && !is.null(qp$gamma_0)) {
+    vars <- c(vars, "gamma0_ct_est[1]", "gamma1_ct_est[1]", "sigma0_ct_est[1]", "kappa_qpcr[1]")
+    truth_v <- c(truth_v, qp$gamma_0, qp$gamma_1, qp$sigma_0, qp$kappa)
+  }
   if (sd$n_conv_free > 0) {
     vars <- c(vars, sprintf("log_conv[%d]", sd$conv_free_idx))
     truth_v <- c(truth_v, sd$log_conv_factor[sd$conv_free_idx])
