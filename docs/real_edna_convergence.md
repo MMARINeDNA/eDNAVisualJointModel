@@ -244,12 +244,20 @@ Sources:
   doesn't, the hake field itself (length-scale at the floor, depth smooth)
   is part of the problem.
 
-**Options for the Ct noise**, all within published forms. These are not
-built yet; each would be an opt-in switch in HSGP4eDNA, exact when off.
+**Options for the Ct noise**, all within published forms. Each is an
+opt-in switch in HSGP4eDNA, exact when off.
 
 1. **Student-t Ct errors, 3 degrees of freedom** (Shelton et al. 2022),
    keeping the vignette's SD curve as the scale. Late wells become tail
-   events. It adds no parameters.
+   events. It adds no parameters. *Built:* HSGP4eDNA v1.17 (`ct_nu`, the
+   degrees of freedom, as data; 0 is the normal), in the joint model as
+   `ct_nu = 3` (`CT_NU=3`). Exact when off, and equal to HSGP4eDNA's own
+   model when on (`tests/joint_exactness.R`). Not yet tested for recovery on
+   simulated data. With t errors the SD curve becomes a scale: the SD of a
+   t with 3 degrees of freedom is √3 times its scale.
+   - **Pending:** the real-data fits with it, stats3 jobs
+     `jreal_edna_ctnu` and `jreal_joint_conv_ctnu` (the conditional Ct SD
+     and Ct mean also on), into `outputs/joint/real_ctnu`.
 2. **The Ct-SD curve from the standards only.** γ0, γ1 and σ0 would be
    estimated without the field wells, so the field can't stretch the SD at
    one copy. This departs from the vignette, which fits both together.

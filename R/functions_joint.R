@@ -188,6 +188,9 @@ joint_field_agreement <- function(sim, max_km = 10) {
 #                         detected well's Ct mean at the copies given
 #                         detection, lam / (1 - exp(-lam)), as Shelton et al.
 #                         (2026) and bbqm; HSGP4eDNA v1.16)
+#   ct_nu                 0 (normal Ct noise) or the degrees of freedom of
+#                         Student-t Ct noise for detected wells, same scale
+#                         (HSGP4eDNA v1.17; Shelton et al. 2022 used 3)
 #   mb_pi                 metabarcoding expected read share (HSGP4eDNA v1.15):
 #                         "SheltonEtAl2026_ModelB" (every category at its
 #                         copies given presence; the model before this option)
@@ -209,7 +212,7 @@ joint_field_agreement <- function(sim, max_km = 10) {
 #   observed$mb_log_dilution, design$samples$vol_filtered); without them
 #   every offset is 0 and every bottle at meta$vol_filtered.
 #   These options are set here, not from HSGP4eDNA's QPCR_CURVE / ZDEPTH /
-#   CT_SD / CT_MEAN / MB_PI / MB_PHI environment variables, so a joint fit's model does not
+#   CT_SD / CT_MEAN / CT_NU / MB_PI / MB_PHI environment variables, so a joint fit's model does not
 #   change with the environment.
 #   nb_species            line-transect species with negative-binomial segment
 #                         counts. Default: each species' `use_nb` setting in
@@ -249,6 +252,7 @@ format_stan_data_joint <- function(sim, use_edna = 1L, use_visual = 1L,
                                    zdepth = c("none", "smooth"),
                                    ct_sd = c("expected", "conditional"),
                                    ct_mean = c("expected", "conditional"),
+                                   ct_nu = 0,
                                    mb_pi = c("SheltonEtAl2026_ModelB", "KachelEtAl_bbqm"),
                                    edna_data = c("all", "mb"),
                                    junk_noise_dist = NULL,
@@ -257,6 +261,7 @@ format_stan_data_joint <- function(sim, use_edna = 1L, use_visual = 1L,
                                    M_max = GP_BASIS_BUDGET) {
   qpcr_curve <- match.arg(qpcr_curve); zdepth <- match.arg(zdepth); ct_sd <- match.arg(ct_sd)
   ct_mean <- match.arg(ct_mean); mb_pi <- match.arg(mb_pi); edna_data <- match.arg(edna_data)
+  stopifnot(length(ct_nu) == 1, is.finite(ct_nu), ct_nu >= 0)
   dom    <- sim$meta$domain
   lt     <- sim$meta$lt_species
   sp_all <- names(sim$edna$meta$sp_names)            # hake, humpback, pwsd
@@ -270,6 +275,7 @@ format_stan_data_joint <- function(sim, use_edna = 1L, use_visual = 1L,
                                        qpcr_curve = qpcr_curve, zdepth = zdepth)$stan_data
   ed$ct_sd_cond <- as.integer(ct_sd == "conditional")
   ed$ct_mean_cond <- as.integer(ct_mean == "conditional")
+  ed$ct_nu <- as.numeric(ct_nu)
   ed$mb_pi_form <- if (mb_pi == "SheltonEtAl2026_ModelB") 1L else 2L
   if (edna_data == "mb") {          # no field qPCR wells
     ed$N_qpcr_long <- 0L
@@ -379,6 +385,8 @@ format_stan_data_joint <- function(sim, use_edna = 1L, use_visual = 1L,
     ct_sd_cond = ed$ct_sd_cond,
     # Ct mean at the copies given detection (v1.16), metabarcoding read share (v1.15)
     ct_mean_cond = ed$ct_mean_cond, mb_pi_form = ed$mb_pi_form,
+    # Student-t Ct noise (v1.17; 0 = normal)
+    ct_nu = ed$ct_nu,
     # sampling-depth smooth (v1.10; the formatter zeroes log_zsample_effect then)
     K_zdepth = ed$K_zdepth, B_zdepth = ed$B_zdepth, prior_beta_zdepth_sig = ed$prior_beta_zdepth_sig,
     # noise terms only when the eDNA data are used (else they would be

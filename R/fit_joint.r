@@ -176,8 +176,8 @@ fit_joint <- function(sim, mode = c("joint", "edna", "visual", "prior"), conv_fr
 # real_stan_data(): the Stan data of a finished real-data fit, rebuilt from the
 # options saved in its summary (fit_<mode>.rds $opts), for standalone
 # generated quantities on its chain CSVs (R/gq_joint.r, R/loo_joint.r).
-# Fits from before ct_mean and mb_pi used the expected-copies Ct mean and
-# Shelton et al.'s Model B share. b_min = 0: fits made before the hazard-rate
+# Fits from before ct_mean, ct_nu and mb_pi used the expected-copies Ct mean,
+# normal Ct noise and Shelton et al.'s Model B share. b_min = 0: fits made before the hazard-rate
 # bound used b unbounded (the bound changes nothing else in the model).
 # ...: further format_stan_data_joint() arguments (pred, use_ppc, use_log_lik).
 # -----------------------------------------------------------------------------
@@ -187,6 +187,7 @@ real_stan_data <- function(real, mode, opts, conv_free = c("humpback", "pwsd"), 
                                conv_free = if (mode == "joint_conv") conv_free else character(0),
                                qpcr_curve = opts$qpcr_curve, zdepth = opts$zdepth, ct_sd = opts$ct_sd,
                                ct_mean = if (is.null(opts$ct_mean)) "expected" else opts$ct_mean,
+                               ct_nu = if (is.null(opts$ct_nu)) 0 else opts$ct_nu,
                                mb_pi = if (is.null(opts$mb_pi)) "SheltonEtAl2026_ModelB" else opts$mb_pi,
                                edna_data = if (is.null(opts$edna_data)) "all" else opts$edna_data,
                                junk_noise_dist = opts$junk_noise_dist, M_max = opts$M_max, ...)
@@ -378,8 +379,8 @@ summarise_grid <- function(fit, sd) {
 #   qpcr     hake qPCR detection rate per sampling depth
 #   qpcr_plate  the same per qPCR plate
 #   ct       per detected well: observed Ct, predictive mean and 90% interval
-#            (the Ct mean and noise as the model's, with ct_mean_cond and
-#            ct_sd_cond)
+#            (the Ct mean and noise as the model's, with ct_mean_cond,
+#            ct_sd_cond and ct_nu)
 #   ct_plate mean Ct of the detected wells per plate: observed against the
 #            replicated mean of the same wells
 #   ct_bottle  spread of Ct between the detected wells of one bottle, over
@@ -578,7 +579,8 @@ ppc_edna <- function(fit, sim, sd, sel) {
     mct <- al - be * (if (sd$ct_mean_cond == 1L) log_k(lw) else lw)
     lsd <- if (sd$ct_sd_cond == 1L) log_k(lw) else lw
     sct <- sqrt(s0c^2 + exp(2 * (g0c + g1c * lsd)))
-    ct_rep <- mct + sct * matrix(rnorm(length(mct)), nd)
+    nu <- if (is.null(sd$ct_nu)) 0 else sd$ct_nu      # Student-t Ct noise (v1.17)
+    ct_rep <- mct + sct * matrix(if (nu > 0) rt(length(mct), nu) else rnorm(length(mct)), nd)
     det <- sd$qpcr_detect == 1L
     cq <- apply(ct_rep[, det, drop = FALSE], 2, quantile, c(0.05, 0.95))
     out$ct <- data.frame(well = which(det), depth = dq[det], obs = sd$qpcr_ct[det],

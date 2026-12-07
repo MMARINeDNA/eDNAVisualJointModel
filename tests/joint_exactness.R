@@ -5,13 +5,15 @@
 # visibility covariates and negative-binomial segment counts; the eDNA dilution
 # offsets, per-bottle volume, estimated qPCR curves, Ct-SD bound and
 # sampling-depth smooth ported from HSGP4eDNA v1.8-v1.12, its v1.15
-# metabarcoding read-share switch and its v1.16 conditional Ct mean), on log
+# metabarcoding read-share switch, its v1.16 conditional Ct mean and its v1.17
+# Student-t Ct noise), on log
 # densities at
 # random parameter values (cmdstanr model methods):
 #
 #   1. Every option off (eDNA + visual on, Beaufort off, no dilutions, one
 #      volume, the fixed qPCR curve, no depth smooth, the expected-copies Ct
-#      mean, Shelton et al.'s Model B read share): the log density equals
+#      mean, normal Ct noise, Shelton et al.'s Model B read share): the log
+#      density equals
 #      the joint model at BASE_REF (before these options) exactly.
 #   2. eDNA off; PWSD with the Beaufort and visibility covariates and NB
 #      counts, humpback with none; data with sea state and visibility: the log
@@ -22,7 +24,8 @@
 #      model's field priors and coordinates.
 #   3. Visual off; the eDNA options all on (dilutions, per-bottle volumes,
 #      estimated per-plate curves from standards, the conditional Ct SD and
-#      Ct mean, the depth smooth, the KachelEtAl_bbqm read share): the log
+#      Ct mean, Student-t Ct noise with 3 degrees of freedom, the depth
+#      smooth, the KachelEtAl_bbqm read share): the log
 #      density equals HSGP4eDNA's own
 #      stan/hsgp_2d_bathysp.stan on the same data up to a constant. The eDNA
 #      parameters vary between points; the visual parameters are fixed.
@@ -67,7 +70,7 @@ stopifnot(all(d_new$use_bft_covar == 0L), d_new$n_bft == 1L, all(d_new$use_nb ==
 stopifnot(all(d_new$qpcr_log_dilution == 0), all(d_new$mb_log_dilution == 0),
           all(d_new$log_vol_bottle == d_new$log_vol_filtered), d_new$qpcr_curve_model == 0L,
           d_new$ct_sd_cond == 0L, d_new$K_zdepth == 0L, d_new$ct_mean_cond == 0L,
-          d_new$mb_pi_form == 1L)
+          d_new$ct_nu == 0, d_new$mb_pi_form == 1L)
 d_old <- d_new[setdiff(names(d_new), c("use_nb", "prior_nb_inv_sqrt_sd", "use_vis_covar", "vis_level",
                                        "beta_vis_prior_mean", "beta_vis_prior_sd",
                                        "qpcr_log_dilution", "mb_log_dilution", "log_vol_bottle",
@@ -75,7 +78,7 @@ d_old <- d_new[setdiff(names(d_new), c("use_nb", "prior_nb_inv_sqrt_sd", "use_vi
                                        "std_plate_idx", "std_detect", "std_ct", "std_log_copies",
                                        "prior_alpha_ct", "prior_beta_ct", "beta_ct_min",
                                        "prior_gamma0_ct", "prior_gamma1_ct", "prior_sigma0_ct_sig",
-                                       "prior_logit_kappa", "ct_sd_cond", "ct_mean_cond", "mb_pi_form",
+                                       "prior_logit_kappa", "ct_sd_cond", "ct_mean_cond", "ct_nu", "mb_pi_form",
                                        "K_zdepth", "B_zdepth",
                                        "prior_beta_zdepth_sig", "b_min", "N_pred", "pred_coords",
                                        "B_bathy_pred", "use_ppc", "use_log_lik"))]
@@ -120,10 +123,10 @@ o3$qpcr_std_ct <- ifelse(std_det == 1L, std_mu + rnorm(nrow(std), 0, 0.3), NA)
 sim3$edna$observed <- o3
 sim3$edna$design$samples$vol_filtered <- runif(sim3$edna$meta$N, 1.2, 2.5)
 d3 <- format_stan_data_joint(sim3, use_visual = 0L, qpcr_curve = "estimated", zdepth = "smooth",
-                             ct_sd = "conditional", ct_mean = "conditional", mb_pi = "KachelEtAl_bbqm",
-                             M_max = 64L)
+                             ct_sd = "conditional", ct_mean = "conditional", ct_nu = 3,
+                             mb_pi = "KachelEtAl_bbqm", M_max = 64L)
 stopifnot(d3$qpcr_curve_model == 1L, d3$ct_sd_cond == 1L, d3$K_zdepth > 0L, d3$N_plate == 5L,
-          d3$ct_mean_cond == 1L, d3$mb_pi_form == 2L,
+          d3$ct_mean_cond == 1L, d3$ct_nu == 3, d3$mb_pi_form == 2L,
           any(d3$qpcr_log_dilution != 0), any(d3$mb_log_dilution != 0), sd(d3$log_vol_bottle) > 0)
 # HSGP4eDNA's data for the same eDNA object and options, with the joint model's
 # field (coordinates, basis, priors, bottom-depth basis) and noise settings
@@ -135,7 +138,7 @@ e3 <- modifyList(e3, d3[c("coords", "INDICES", "M", "L_hsgp", "coord_scale", "pr
                           "prior_beta_bathy_sig", "log_zsample_effect", "use_bottle_noise",
                           "bottle_noise_dist", "bottle_theta_shared", "prior_cv_bottle_sig",
                           "use_junk_noise", "junk_noise_dist", "prior_cv_junk_sig", "ct_sd_cond",
-                          "ct_mean_cond", "mb_pi_form")])
+                          "ct_mean_cond", "ct_nu", "mb_pi_form")])
 # HSGP4eDNA's amplification weights (v1.13) all 1, as the joint model's
 stopifnot(all(e3$mb_log_amp == 0), e3$N_amp_free == 0L)
 e3$m_hsgp <- as.array(apply(d3$INDICES, 2, max)); e3$prior_gp_l_family <- 1L

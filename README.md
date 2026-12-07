@@ -129,7 +129,8 @@ plus its URL in `.gitmodules`. On GitHub the folder shows as a link
 ("HSGP4eDNA @ <commit>"), not as files, and a plain clone or a ZIP download
 leaves it empty. `git submodule status` shows the pinned commit and, since
 HSGP4eDNA's releases are tagged (v1.16 and earlier; v1.13 shares v1.15's
-tag), its version.
+tag), its version. v1.17 is not tagged yet, so the pin shows as
+`v1.16-10-g80c3456`.
 
 **How the code is found.** The Stan models include HSGP4eDNA's functions by
 bare file name:
@@ -277,20 +278,23 @@ fit_joint(sim, "joint", conv_free = c("humpback", "pwsd"))   # estimate conversi
 `stan/hsgp_joint.stan` gives each species one field: a 2-D HSGP plus a
 bottom-depth spline, in animals/km². Two observation models share it:
 
-- **eDNA:** HSGP4eDNA's eDNA observation model (the submodule is at v1.16, commit
-  `5852dd0`):
+- **eDNA:** HSGP4eDNA's eDNA observation model (the submodule is at v1.17, commit
+  `80c3456`):
   qPCR for hake, zero-inflated beta-binomial metabarcoding for all species,
   and the between-bottle and junk noise terms. The metabarcoding assumes
   equal amplification efficiency across species, which holds for MarVer1 and
   these three species (ROADMAP_2026-10-21, section 5). Ported from
-  HSGP4eDNA v1.8–v1.16, each off by default and exact when off: dilution
+  HSGP4eDNA v1.8–v1.17, each off by default and exact when off: dilution
   offsets for both assays and filtered volume per bottle (used whenever the
   eDNA object carries them), per-plate qPCR standard curves estimated from
   the standards (`qpcr_curve = "estimated"`), a per-species sampling-depth
   smooth (`zdepth = "smooth"`), the bounded Ct-noise SD
   (`ct_sd = "conditional"`), the Ct mean of a detected well at the copies
   given detection, λ/(1 − e^−λ), as Shelton et al. (2026) and bbqm
-  (`ct_mean = "conditional"`, v1.16; `notes/late_ct_detections.md`) and
+  (`ct_mean = "conditional"`, v1.16; `notes/late_ct_detections.md`),
+  Student-t Ct noise for detected wells with the same scale, as Shelton et
+  al. (2022) used with 3 degrees of freedom (`ct_nu = 3`, v1.17; 0 is the
+  normal) and
   the metabarcoding read share (`mb_pi = "KachelEtAl_bbqm"`, v1.15; the
   default stays Shelton et al.'s Model B, the form used so far), all
   `format_stan_data_joint()` arguments. With

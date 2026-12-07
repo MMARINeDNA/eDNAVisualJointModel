@@ -19,7 +19,7 @@
 //      (qpcr_curve_model = 0) or, per plate, estimated jointly from the
 //      standards and the field wells (qpcr_curve_model = 1).
 //   With no dilutions, every bottle at log_vol_filtered, the fixed curve,
-//   ct_sd_cond = ct_mean_cond = 0, K_zdepth = 0 and mb_pi_form = 1 this is
+//   ct_sd_cond = ct_mean_cond = 0, ct_nu = 0, K_zdepth = 0 and mb_pi_form = 1 this is
 //   the eDNA model of HSGP4eDNA v1.5 exactly (tests/joint_exactness.R).
 //   Every species' metabarcoding amplification weight is 1 (MarVer1
 //   amplifies the three species equally; HSGP4eDNA v1.13's weights are not
@@ -160,6 +160,11 @@ data {
   // (the qPCR vignette); 1 = at the expected copies given detection,
   // lam / (1 - exp(-lam)), as Shelton et al. (2026) and bbqm
   int<lower=0, upper=1> ct_mean_cond;
+  // Ct noise of a detected well (HSGP4eDNA v1.17): 0 = normal (the model up
+  // to here); > 0 = Student-t with ct_nu degrees of freedom and the same
+  // scale, so a few very late detections can be outliers (Shelton et al.
+  // 2022 used t errors with 3 degrees of freedom); ct_nu is data
+  real<lower=0> ct_nu;
   // Metabarcoding expected read share (HSGP4eDNA v1.15): 1 =
   // SheltonEtAl2026_ModelB, every category at its copies given presence (the
   // model up to here); 2 = KachelEtAl_bbqm, the other categories at their
@@ -461,20 +466,20 @@ model {
   // (the standards inform the curves only when the eDNA data are used)
   if (use_edna == 1) {
     if (qpcr_curve_model == 0) {
-      target += sum(edna_qpcr_loglik_offset(qpcr_sample_idx, qpcr_detect, qpcr_ct,
+      target += sum(edna_qpcr_loglik_offset_t(qpcr_sample_idx, qpcr_detect, qpcr_ct,
                                             log_lambda_edna[, 1], qpcr_log_offset,
                                             alpha_ct, beta_ct, kappa,
-                                            gamma0_ct, gamma1_ct, sigma0_ct, ct_sd_cond, ct_mean_cond));
+                                            gamma0_ct, gamma1_ct, sigma0_ct, ct_sd_cond, ct_mean_cond, ct_nu));
     } else {
       // field wells and standards, through the same per-plate curves
       real kappa_q = inv_logit(logit_kappa_est[1]);
-      target += sum(edna_qpcr_plate_loglik(qpcr_detect, qpcr_ct,
+      target += sum(edna_qpcr_plate_loglik_t(qpcr_detect, qpcr_ct,
                       log_lambda_edna[qpcr_sample_idx, 1] + qpcr_log_offset, qpcr_plate_idx,
                       alpha_ct_plate, beta_ct_plate, kappa_q,
-                      gamma0_ct_est[1], gamma1_ct_est[1], sigma0_ct_est[1], ct_sd_cond, ct_mean_cond));
-      target += sum(edna_qpcr_plate_loglik(std_detect, std_ct, std_log_copies, std_plate_idx,
+                      gamma0_ct_est[1], gamma1_ct_est[1], sigma0_ct_est[1], ct_sd_cond, ct_mean_cond, ct_nu));
+      target += sum(edna_qpcr_plate_loglik_t(std_detect, std_ct, std_log_copies, std_plate_idx,
                       alpha_ct_plate, beta_ct_plate, kappa_q,
-                      gamma0_ct_est[1], gamma1_ct_est[1], sigma0_ct_est[1], ct_sd_cond, ct_mean_cond));
+                      gamma0_ct_est[1], gamma1_ct_est[1], sigma0_ct_est[1], ct_sd_cond, ct_mean_cond, ct_nu));
     }
     // equal amplification weights (log 0); mb_pi_form = 1 with them is
     // edna_mb_loglik_offset() exactly
@@ -593,19 +598,19 @@ generated quantities {
   matrix[use_log_lik * L, n_seg] log_lik_seg;
   if (use_log_lik == 1) {
     if (qpcr_curve_model == 0) {
-      log_lik_qpcr = edna_qpcr_loglik_offset(qpcr_sample_idx, qpcr_detect, qpcr_ct,
+      log_lik_qpcr = edna_qpcr_loglik_offset_t(qpcr_sample_idx, qpcr_detect, qpcr_ct,
                                              log_lambda_edna[, 1], qpcr_log_offset,
                                              alpha_ct, beta_ct, kappa,
-                                             gamma0_ct, gamma1_ct, sigma0_ct, ct_sd_cond, ct_mean_cond);
+                                             gamma0_ct, gamma1_ct, sigma0_ct, ct_sd_cond, ct_mean_cond, ct_nu);
     } else {
       real kappa_q = inv_logit(logit_kappa_est[1]);
-      log_lik_qpcr = edna_qpcr_plate_loglik(qpcr_detect, qpcr_ct,
+      log_lik_qpcr = edna_qpcr_plate_loglik_t(qpcr_detect, qpcr_ct,
                        log_lambda_edna[qpcr_sample_idx, 1] + qpcr_log_offset, qpcr_plate_idx,
                        alpha_ct_plate, beta_ct_plate, kappa_q,
-                       gamma0_ct_est[1], gamma1_ct_est[1], sigma0_ct_est[1], ct_sd_cond, ct_mean_cond);
-      log_lik_std = edna_qpcr_plate_loglik(std_detect, std_ct, std_log_copies, std_plate_idx,
+                       gamma0_ct_est[1], gamma1_ct_est[1], sigma0_ct_est[1], ct_sd_cond, ct_mean_cond, ct_nu);
+      log_lik_std = edna_qpcr_plate_loglik_t(std_detect, std_ct, std_log_copies, std_plate_idx,
                       alpha_ct_plate, beta_ct_plate, kappa_q,
-                      gamma0_ct_est[1], gamma1_ct_est[1], sigma0_ct_est[1], ct_sd_cond, ct_mean_cond);
+                      gamma0_ct_est[1], gamma1_ct_est[1], sigma0_ct_est[1], ct_sd_cond, ct_mean_cond, ct_nu);
     }
     log_lik_mb = edna_mb_loglik_amp(mb_sample_idx, mb_reads, mb_total,
                                     log_lambda_edna, mb_log_offset, rep_vector(0, S + 1),
