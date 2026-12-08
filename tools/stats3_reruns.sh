@@ -251,8 +251,11 @@ stage_jobs() {
 }
 
 launch() {
-  tmux has-session -t "$SESSION" 2>/dev/null || tmux new-session -d -s "$SESSION" -n home
-  tmux new-window -d -t "$SESSION" -n "$1" "$ROOT/tools/stats3_reruns.sh run $1; exec bash"
+  # "=$SESSION" (exact) and "$SESSION:" (a session, not a window): without them
+  # tmux can match the name as a prefix of a window, e.g. session ctnu of window
+  # ctnurec_..., and new-window then fails ("index in use")
+  tmux has-session -t "=$SESSION" 2>/dev/null || tmux new-session -d -s "$SESSION" -n home
+  tmux new-window -d -t "=$SESSION:" -n "$1" "$ROOT/tools/stats3_reruns.sh run $1; exec bash"
   echo "launched $1 (tmux window $SESSION:$1, log logs/$1.log)"
 }
 
