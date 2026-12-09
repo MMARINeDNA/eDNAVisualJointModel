@@ -16,7 +16,9 @@
 #                        sampling depth; qPCR detection by sampling depth and
 #                        plate; observed against predicted Ct; Ct by plate and
 #                        within a bottle (height: ppc_edna_height())
-#   plot_prior_pred()    prior predictive totals against the observed
+#   plot_prior_pred()    prior predictive totals against the observed, and
+#                        the implied densities, detections per segment and
+#                        copies per bottle and aliquot, prior against posterior
 #
 #   source("R/plot_joint.r")
 #   res <- lapply(c(edna = ..., visual = ..., joint = ...), readRDS)
@@ -252,6 +254,23 @@ plot_prior_pred <- function(r_prior, r_post = NULL, title = "Prior predictive") 
       geom_point(aes(y = obs), colour = PAL$obs, shape = 4, size = 2, stroke = 0.9) +
       facet_wrap(~species, nrow = 1) + coord_cartesian(ylim = c(0, 1)) +
       labs(x = "sampling depth (m)", y = "share with reads", title = "metabarcoding (prior)") + theme_joint(9)
+  }
+  im <- r_prior$ppc$implied
+  if (!is.null(im)) {
+    im$src <- "prior"
+    if (!is.null(r_post$ppc$implied)) im <- rbind(im, cbind(r_post$ppc$implied, src = "posterior"))
+    im$species <- factor(SP_LABEL[im$species], SP_LABEL)
+    qlab <- c(density = "animals per km^2", detections = "detections per segment",
+              copies_bottle = "copies per bottle", copies_aliquot = "copies per aliquot")
+    lab <- paste(qlab[im$quantity], "-", im$stat)
+    im$panel <- factor(lab, unique(lab))
+    plots$implied <- ggplot(im, aes(species, med, colour = src)) +
+      geom_pointrange(aes(ymin = lo, ymax = hi), position = position_dodge(width = 0.5), size = 0.25, linewidth = 0.6) +
+      scale_y_log10() + scale_colour_manual(values = c(prior = PAL$muted, posterior = PAL$model)) +
+      facet_wrap(~panel, scales = "free_y", ncol = 3) +
+      labs(x = NULL, y = NULL, colour = NULL,
+           title = "implied by the parameters: density, expected detections and expected copies (median, 90% over draws; log scale)") +
+      theme_joint(9) + theme(strip.text = element_text(size = 7.5))
   }
   wrap_plots(plots, ncol = 1) +
     plot_annotation(title = title, subtitle = "Grey: prior predictive (median, 90% over draws); orange: observed",

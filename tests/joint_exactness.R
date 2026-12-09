@@ -5,13 +5,15 @@
 # visibility covariates and negative-binomial segment counts; the eDNA dilution
 # offsets, per-bottle volume, estimated qPCR curves, Ct-SD bound and
 # sampling-depth smooth ported from HSGP4eDNA v1.8-v1.12, its v1.15
-# metabarcoding read-share switch and its v1.16 conditional Ct mean), on log
+# metabarcoding read-share switch, its v1.16 conditional Ct mean, its v1.17
+# Student-t Ct noise and its v1.18 per-plate curves as data), on log
 # densities at
 # random parameter values (cmdstanr model methods):
 #
 #   1. Every option off (eDNA + visual on, Beaufort off, no dilutions, one
 #      volume, the fixed qPCR curve, no depth smooth, the expected-copies Ct
-#      mean, Shelton et al.'s Model B read share): the log density equals
+#      mean, normal Ct noise, Shelton et al.'s Model B read share): the log
+#      density equals
 #      the joint model at BASE_REF (before these options) exactly.
 #   2. eDNA off; PWSD with the Beaufort and visibility covariates and NB
 #      counts, humpback with none; data with sea state and visibility: the log
@@ -22,7 +24,8 @@
 #      model's field priors and coordinates.
 #   3. Visual off; the eDNA options all on (dilutions, per-bottle volumes,
 #      estimated per-plate curves from standards, the conditional Ct SD and
-#      Ct mean, the depth smooth, the KachelEtAl_bbqm read share): the log
+#      Ct mean, Student-t Ct noise with 3 degrees of freedom, the depth
+#      smooth, the KachelEtAl_bbqm read share): the log
 #      density equals HSGP4eDNA's own
 #      stan/hsgp_2d_bathysp.stan on the same data up to a constant. The eDNA
 #      parameters vary between points; the visual parameters are fixed.
@@ -32,8 +35,21 @@
 #      with b on both sides of 1.
 #   5. With b_min = 1 the log density differs from BASE_REF's by exactly the
 #      bound's log Jacobian, log(log b), in the joint and the visual models.
+#   6. Pointwise log-likelihoods (use_log_lik = 1): at each point, the sum of
+#      log_lik_qpcr, log_lik_std, log_lik_mb, log_lik_det and log_lik_seg
+#      equals the log density with both likelihoods on minus that with both
+#      off, on the data of checks 1 (every option off), 2 (Beaufort,
+#      visibility, NB) and 3 (the eDNA options); and log_lik_seg equals R's
+#      dpois() on check 1's data.
+#   7. Per-plate curves as data (qpcr_curve = "plates", HSGP4eDNA v1.18), with
+#      the shared Ct terms given (qpcr_shared), the conditional Ct SD and
+#      mean, Student-t Ct noise, the depth smooth and lognormal bottle noise
+#      with one spread per species: visual off, the log density equals
+#      HSGP4eDNA's hsgp_2d_bathysp.stan in its qpcr_curve_model = 2 on the
+#      same data up to a constant; and the pointwise log-likelihoods sum to
+#      the likelihood, as check 6.
 #   The prediction grid and predictive summaries are generated quantities
-#   only, so they do not enter these checks.
+#   only, so they do not enter checks 1-5.
 #
 #   Rscript tests/joint_exactness.R
 # Env: BASE_REF (git ref of the joint model before the NB and visibility
@@ -61,7 +77,7 @@ stopifnot(all(d_new$use_bft_covar == 0L), d_new$n_bft == 1L, all(d_new$use_nb ==
 stopifnot(all(d_new$qpcr_log_dilution == 0), all(d_new$mb_log_dilution == 0),
           all(d_new$log_vol_bottle == d_new$log_vol_filtered), d_new$qpcr_curve_model == 0L,
           d_new$ct_sd_cond == 0L, d_new$K_zdepth == 0L, d_new$ct_mean_cond == 0L,
-          d_new$mb_pi_form == 1L)
+          d_new$ct_nu == 0, d_new$mb_pi_form == 1L)
 d_old <- d_new[setdiff(names(d_new), c("use_nb", "prior_nb_inv_sqrt_sd", "use_vis_covar", "vis_level",
                                        "beta_vis_prior_mean", "beta_vis_prior_sd",
                                        "qpcr_log_dilution", "mb_log_dilution", "log_vol_bottle",
@@ -69,10 +85,10 @@ d_old <- d_new[setdiff(names(d_new), c("use_nb", "prior_nb_inv_sqrt_sd", "use_vi
                                        "std_plate_idx", "std_detect", "std_ct", "std_log_copies",
                                        "prior_alpha_ct", "prior_beta_ct", "beta_ct_min",
                                        "prior_gamma0_ct", "prior_gamma1_ct", "prior_sigma0_ct_sig",
-                                       "prior_logit_kappa", "ct_sd_cond", "ct_mean_cond", "mb_pi_form",
+                                       "prior_logit_kappa", "ct_sd_cond", "ct_mean_cond", "ct_nu", "mb_pi_form",
                                        "K_zdepth", "B_zdepth",
                                        "prior_beta_zdepth_sig", "b_min", "N_pred", "pred_coords",
-                                       "B_bathy_pred", "use_ppc"))]
+                                       "B_bathy_pred", "use_ppc", "use_log_lik"))]
 d_vis <- format_stan_data_joint(sim1, use_edna = 0L, bft_species = "pwsd", vis_species = "pwsd",
                                 nb_species = "pwsd", M_max = 64L)
 stopifnot(all(d_vis$use_bft_covar == c(0L, 1L)), all(d_vis$use_nb == c(0L, 1L)),
@@ -114,10 +130,10 @@ o3$qpcr_std_ct <- ifelse(std_det == 1L, std_mu + rnorm(nrow(std), 0, 0.3), NA)
 sim3$edna$observed <- o3
 sim3$edna$design$samples$vol_filtered <- runif(sim3$edna$meta$N, 1.2, 2.5)
 d3 <- format_stan_data_joint(sim3, use_visual = 0L, qpcr_curve = "estimated", zdepth = "smooth",
-                             ct_sd = "conditional", ct_mean = "conditional", mb_pi = "KachelEtAl_bbqm",
-                             M_max = 64L)
+                             ct_sd = "conditional", ct_mean = "conditional", ct_nu = 3,
+                             mb_pi = "KachelEtAl_bbqm", M_max = 64L)
 stopifnot(d3$qpcr_curve_model == 1L, d3$ct_sd_cond == 1L, d3$K_zdepth > 0L, d3$N_plate == 5L,
-          d3$ct_mean_cond == 1L, d3$mb_pi_form == 2L,
+          d3$ct_mean_cond == 1L, d3$ct_nu == 3, d3$mb_pi_form == 2L,
           any(d3$qpcr_log_dilution != 0), any(d3$mb_log_dilution != 0), sd(d3$log_vol_bottle) > 0)
 # HSGP4eDNA's data for the same eDNA object and options, with the joint model's
 # field (coordinates, basis, priors, bottom-depth basis) and noise settings
@@ -129,7 +145,7 @@ e3 <- modifyList(e3, d3[c("coords", "INDICES", "M", "L_hsgp", "coord_scale", "pr
                           "prior_beta_bathy_sig", "log_zsample_effect", "use_bottle_noise",
                           "bottle_noise_dist", "bottle_theta_shared", "prior_cv_bottle_sig",
                           "use_junk_noise", "junk_noise_dist", "prior_cv_junk_sig", "ct_sd_cond",
-                          "ct_mean_cond", "mb_pi_form")])
+                          "ct_mean_cond", "ct_nu", "mb_pi_form")])
 # HSGP4eDNA's amplification weights (v1.13) all 1, as the joint model's
 stopifnot(all(e3$mb_log_amp == 0), e3$N_amp_free == 0L)
 e3$m_hsgp <- as.array(apply(d3$INDICES, 2, max)); e3$prior_gp_l_family <- 1L
@@ -299,6 +315,83 @@ d5 <- vapply(pos4, function(p) c(joint = lp(f4_b1, p) - lp(f4_old, p) - log(p$lo
 cat(sprintf("5. b_min = 1 vs %s + log(log b), %d points with b > 1: max |difference| joint %.2e, visual %.2e\n",
             BASE_REF, length(pos4), max(abs(d5["joint", ])), max(abs(d5["visual", ]))))
 if (max(abs(d5)) > TOL) { cat("   FAIL\n"); fail <- TRUE }
+
+# ---- 6. Pointwise log-likelihoods sum to the likelihood --------------------
+ll_names <- c("log_lik_qpcr", "log_lik_std", "log_lik_mb", "log_lik_det", "log_lik_seg")
+gq_at <- function(f, p) f$constrain_variables(f$unconstrain_variables(p), transformed_parameters = TRUE,
+                                              generated_quantities = TRUE)
+check_ll <- function(d, jit) {
+  d_on  <- modifyList(d, list(use_edna = 1L, use_visual = 1L, use_log_lik = 1L))
+  d_off <- modifyList(d, list(use_edna = 0L, use_visual = 0L, use_log_lik = 1L))
+  p_init <- drop_empty(joint_init(d_on)())
+  f_on <- carrier(m_new, d_on, p_init); f_off <- carrier(m_new, d_off, p_init)
+  vapply(seq_len(N_POINTS), function(k) {
+    p <- jit(p_init); v <- gq_at(f_on, p)
+    lp(f_on, p) - lp(f_off, p) - sum(vapply(ll_names, function(x) sum(v[[x]]), 0))
+  }, numeric(1))
+}
+d6 <- c(options_off = max(abs(check_ll(d_new, function(p) jitter(p, 1:d_new$S, seq_len(d_new$L))))),
+        visual_options = max(abs(check_ll(d_vis, function(p) jitter(p, d_vis$lt_species_idx, seq_len(d_vis$L))))),
+        edna_options = max(abs(check_ll(d3, jitter3))))
+# per segment, Poisson counts: log_lik_seg against dpois at the model's mean
+d_ll <- modifyList(d_new, list(use_log_lik = 1L))
+p6 <- drop_empty(joint_init(d_ll)()); f6 <- carrier(m_new, d_ll, p6)
+seg6 <- vapply(seq_len(N_POINTS), function(k) {
+  v <- gq_at(f6, jitter(p6, 1:d_ll$S, seq_len(d_ll$L)))
+  max(vapply(seq_len(d_ll$L), function(l) {
+    esw <- matrix(v$esw_bft, d_ll$L)[l, d_ll$seg_bft]
+    mu <- exp(v$log_lambda_seg[, d_ll$lt_species_idx[l]] - log(v$mean_group_size[l]) +
+              log(2 * d_ll$seg_l * esw))
+    max(abs(matrix(v$log_lik_seg, d_ll$L)[l, ] - dpois(matrix(d_ll$seg_count, d_ll$L)[l, ], mu, log = TRUE)))
+  }, 0))
+}, numeric(1))
+cat(sprintf("6. pointwise log-likelihoods vs the likelihood, max |difference| over %d points: options off %.2e, visual options %.2e, eDNA options %.2e; log_lik_seg vs dpois %.2e\n",
+            N_POINTS, d6[1], d6[2], d6[3], max(seg6)))
+if (max(d6) > 1e-6 || max(seg6) > 1e-6) { cat("   FAIL\n"); fail <- TRUE }
+
+# ---- 7. Per-plate curves as data, lognormal per-species bottle noise -------
+pc7 <- data.frame(alpha_ct = c(37.2, 38.1, 36.8, 37.6, 38.4), beta_ct = c(1.46, 1.50, 1.45, 1.48, 1.52))
+sh7 <- list(gamma0_ct = 0.3, gamma1_ct = -0.4, sigma0_ct = 0.15, kappa = 0.9)
+d7 <- format_stan_data_joint(sim3, use_visual = 0L, qpcr_curve = "plates", plate_curves = pc7,
+                             qpcr_shared = sh7, zdepth = "smooth", ct_sd = "conditional",
+                             ct_mean = "conditional", ct_nu = 3, mb_pi = "KachelEtAl_bbqm",
+                             bottle_noise_dist = 2L, bottle_theta = "species", M_max = 64L)
+stopifnot(d7$qpcr_curve_model == 2L, d7$N_plate == 5L, all(d7$alpha_ct_fixed == pc7$alpha_ct),
+          d7$gamma0_ct == sh7$gamma0_ct, d7$kappa == sh7$kappa, d7$bottle_noise_dist == 2L,
+          d7$bottle_theta_shared == 0L, d7$ct_nu == 3)
+e7 <- format_stan_data_gp2d_bathysp(sim3$edna, prediction_n = 2L, mb_phi = "empirical",
+                                    qpcr_curve = "plates", plate_curves = pc7, zdepth = "smooth")$stan_data
+e7 <- modifyList(e7, d7[c("coords", "INDICES", "M", "L_hsgp", "coord_scale", "prior_gp_l_shape",
+                          "prior_gp_l_scale", "prior_gp_sigma_shape", "prior_gp_sigma_rate",
+                          "B_bathy", "K_bathy", "prior_mu_sp_mu", "prior_mu_sp_sig",
+                          "prior_beta_bathy_sig", "log_zsample_effect", "use_bottle_noise",
+                          "bottle_noise_dist", "bottle_theta_shared", "prior_cv_bottle_sig",
+                          "use_junk_noise", "junk_noise_dist", "prior_cv_junk_sig", "ct_sd_cond",
+                          "ct_mean_cond", "ct_nu", "mb_pi_form", "gamma0_ct", "gamma1_ct", "sigma0_ct",
+                          "kappa")])
+stopifnot(e7$qpcr_curve_model == 2L, all(e7$alpha_ct_fixed == d7$alpha_ct_fixed),
+          all(e7$beta_ct_fixed == d7$beta_ct_fixed), all(e7$mb_log_amp == 0), e7$N_amp_free == 0L)
+e7$m_hsgp <- as.array(apply(d7$INDICES, 2, max)); e7$prior_gp_l_family <- 1L
+e7$pred_coords <- d7$coords[seq_len(e7$N_pred), , drop = FALSE]
+e7$B_bathy_pred <- d7$B_bathy[seq_len(e7$N_pred), , drop = FALSE]
+stopifnot(all(vapply(shared3, function(k) isTRUE(all.equal(as.vector(as.matrix(e7[[k]])),
+                                                           as.vector(as.matrix(d7[[k]])))), logical(1))))
+jitter7 <- function(p) {
+  p <- drop_empty(jitter3(p))
+  p$cv_bottle <- p$cv_bottle * exp(rnorm(length(p$cv_bottle), 0, 0.3))
+  p
+}
+p7 <- drop_empty(joint_init(d7)())
+stopifnot(length(p7$cv_bottle) == d7$S, is.null(p7$alpha_ct_plate))
+f_j7 <- carrier(m_new, d7, p7); f_e7 <- carrier(m_edna, e7, to_edna(p7))
+d7d <- vapply(seq_len(N_POINTS), function(k) {
+  p <- jitter7(p7)
+  lp(f_j7, p) - lp(f_e7, to_edna(p))
+}, numeric(1))
+d7l <- max(abs(check_ll(d7, jitter7)))
+cat(sprintf("7. per-plate curves as data, lognormal per-species bottle noise: vs HSGP4eDNA's hsgp_2d_bathysp.stan, spread of the difference over %d points = %.2e; pointwise log-likelihoods vs the likelihood %.2e\n",
+            N_POINTS, diff(range(d7d)), d7l))
+if (diff(range(d7d)) > TOL || d7l > 1e-6) { cat("   FAIL\n"); fail <- TRUE }
 
 if (fail) { cat("\nJOINT EXACTNESS FAILED\n"); quit(status = 1) }
 cat("\nJOINT EXACTNESS PASSED\n")

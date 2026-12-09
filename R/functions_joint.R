@@ -176,9 +176,27 @@ joint_field_agreement <- function(sim, max_km = 10) {
 #   vis_species           line-transect species with the visibility covariate
 #                         on detection. Default: each species' `use_vis` setting
 #                         in sp_params (none if unset). character(0) = none.
-#   qpcr_curve            "fixed" (one known curve) or "estimated" (per-plate
+#   qpcr_curve            "fixed" (one known curve), "estimated" (per-plate
 #                         curves from the standards, which the eDNA object must
-#                         carry as observed$qpcr_std_*; HSGP4eDNA v1.9)
+#                         carry as observed$qpcr_std_*; HSGP4eDNA v1.9) or
+#                         "plates" (per-plate curves given as data, from a
+#                         standards-only fit: plate_curves, else the eDNA
+#                         object's truth$qpcr_params$plates or
+#                         truth$qpcr_curves, with the fixed Ct-noise terms and
+#                         detection rate of truth$qpcr_params; HSGP4eDNA v1.18)
+#   plate_curves          data frame with alpha_ct and beta_ct per plate (in
+#                         plate-index order) for qpcr_curve = "plates"; NULL
+#                         takes them from the eDNA object
+#   qpcr_shared           list replacing the fixed Ct-noise terms and detection
+#                         rate (any of gamma0_ct, gamma1_ct, sigma0_ct, kappa),
+#                         e.g. from the standards-only fit that gave
+#                         plate_curves; NULL keeps the eDNA object's
+#   bottle_noise_dist     between-bottle noise family: 1 = gamma (HSGP4eDNA's
+#                         default), 2 = non-centred lognormal (cv_bottle is
+#                         then the SD of log g); NULL keeps the default
+#   bottle_theta          "shared" (one bottle spread for all species) or
+#                         "species" (one each); NULL keeps HSGP4eDNA's default
+#                         (its BOTTLE_THETA environment variable, "shared")
 #   zdepth                "none" or "smooth" (per-species spline in sampling
 #                         depth on the eDNA copies; HSGP4eDNA v1.10; needs at
 #                         least four distinct sampling depths)
@@ -188,12 +206,19 @@ joint_field_agreement <- function(sim, max_km = 10) {
 #                         detected well's Ct mean at the copies given
 #                         detection, lam / (1 - exp(-lam)), as Shelton et al.
 #                         (2026) and bbqm; HSGP4eDNA v1.16)
+#   ct_nu                 0 (normal Ct noise) or the degrees of freedom of
+#                         Student-t Ct noise for detected wells, same scale
+#                         (HSGP4eDNA v1.17; Shelton et al. 2022 used 3)
 #   mb_pi                 metabarcoding expected read share (HSGP4eDNA v1.15):
 #                         "SheltonEtAl2026_ModelB" (every category at its
 #                         copies given presence; the model before this option)
 #                         or "KachelEtAl_bbqm" (the other categories at their
 #                         mean copies; HSGP4eDNA's default from v1.15). Every
 #                         amplification weight is 1 (MarVer1)
+#   edna_data             "all" (qPCR and metabarcoding) or "mb" (the field
+#                         qPCR wells dropped, metabarcoding only; the qPCR
+#                         standards are kept, so the curves are still
+#                         estimated, but they no longer touch the field)
 #   junk_noise_dist       1 = centred gamma (HSGP4eDNA's default), 2 =
 #                         non-centred lognormal; NULL keeps the default. The
 #                         centred form mixes badly when the junk spread is near
@@ -205,7 +230,7 @@ joint_field_agreement <- function(sim, max_km = 10) {
 #   observed$mb_log_dilution, design$samples$vol_filtered); without them
 #   every offset is 0 and every bottle at meta$vol_filtered.
 #   These options are set here, not from HSGP4eDNA's QPCR_CURVE / ZDEPTH /
-#   CT_SD / CT_MEAN / MB_PI / MB_PHI environment variables, so a joint fit's model does not
+#   CT_SD / CT_MEAN / CT_NU / MB_PI / MB_PHI environment variables, so a joint fit's model does not
 #   change with the environment.
 #   nb_species            line-transect species with negative-binomial segment
 #                         counts. Default: each species' `use_nb` setting in
@@ -218,6 +243,9 @@ joint_field_agreement <- function(sim, max_km = 10) {
 #                         maps. NULL = none
 #   use_ppc               1 = the detected-distance and group-size predictive
 #                         summaries in the generated quantities
+#   use_log_lik           1 = the pointwise log-likelihoods (log_lik_qpcr,
+#                         log_lik_std, log_lik_mb, log_lik_det, log_lik_seg) in
+#                         the generated quantities, for LOO (R/loo_joint.r)
 #   The hazard-rate shape's lower bound comes from each species' b_min in
 #   sp_params (format_stan_data_visual(); default 1).
 #
@@ -238,17 +266,22 @@ format_stan_data_joint <- function(sim, use_edna = 1L, use_visual = 1L,
                                    bft_species = NULL,
                                    vis_species = NULL,
                                    nb_species = NULL, nb_inv_sqrt_sd = 1.0,
-                                   qpcr_curve = c("fixed", "estimated"),
+                                   qpcr_curve = c("fixed", "estimated", "plates"),
+                                   plate_curves = NULL, qpcr_shared = NULL,
                                    zdepth = c("none", "smooth"),
                                    ct_sd = c("expected", "conditional"),
                                    ct_mean = c("expected", "conditional"),
+                                   ct_nu = 0,
                                    mb_pi = c("SheltonEtAl2026_ModelB", "KachelEtAl_bbqm"),
+                                   edna_data = c("all", "mb"),
                                    junk_noise_dist = NULL,
-                                   pred = NULL, use_ppc = 1L,
+                                   bottle_noise_dist = NULL, bottle_theta = NULL,
+                                   pred = NULL, use_ppc = 1L, use_log_lik = 0L,
                                    HSGP_M = NULL, HSGP_C = c(1.5, 1.5),
                                    M_max = GP_BASIS_BUDGET) {
   qpcr_curve <- match.arg(qpcr_curve); zdepth <- match.arg(zdepth); ct_sd <- match.arg(ct_sd)
-  ct_mean <- match.arg(ct_mean); mb_pi <- match.arg(mb_pi)
+  ct_mean <- match.arg(ct_mean); mb_pi <- match.arg(mb_pi); edna_data <- match.arg(edna_data)
+  stopifnot(length(ct_nu) == 1, is.finite(ct_nu), ct_nu >= 0)
   dom    <- sim$meta$domain
   lt     <- sim$meta$lt_species
   sp_all <- names(sim$edna$meta$sp_names)            # hake, humpback, pwsd
@@ -259,10 +292,26 @@ format_stan_data_joint <- function(sim, use_edna = 1L, use_visual = 1L,
 
   # eDNA observation data (its own coords / GP prior / basis are replaced below)
   ed  <- format_stan_data_gp2d_bathysp(sim$edna, prediction_n = 2L, mb_phi = "empirical",
-                                       qpcr_curve = qpcr_curve, zdepth = zdepth)$stan_data
+                                       qpcr_curve = qpcr_curve, zdepth = zdepth,
+                                       plate_curves = plate_curves)$stan_data
+  if (!is.null(qpcr_shared)) {
+    stopifnot(all(names(qpcr_shared) %in% c("gamma0_ct", "gamma1_ct", "sigma0_ct", "kappa")))
+    ed[names(qpcr_shared)] <- lapply(qpcr_shared, as.numeric)
+  }
   ed$ct_sd_cond <- as.integer(ct_sd == "conditional")
   ed$ct_mean_cond <- as.integer(ct_mean == "conditional")
+  ed$ct_nu <- as.numeric(ct_nu)
   ed$mb_pi_form <- if (mb_pi == "SheltonEtAl2026_ModelB") 1L else 2L
+  if (edna_data == "mb") {          # no field qPCR wells
+    ed$N_qpcr_long <- 0L
+    ed$qpcr_sample_idx <- ed$qpcr_detect <- ed$qpcr_plate_idx <- integer(0)
+    ed$qpcr_ct <- ed$qpcr_log_dilution <- numeric(0)
+  }
+  if (!is.null(bottle_noise_dist)) {
+    stopifnot(bottle_noise_dist %in% 1:2)
+    ed$bottle_noise_dist <- as.integer(bottle_noise_dist)
+  }
+  if (!is.null(bottle_theta)) ed$bottle_theta_shared <- as.integer(match.arg(bottle_theta, c("shared", "species")) == "shared")
   if (!is.null(junk_noise_dist)) {
     stopifnot(junk_noise_dist %in% 1:2)
     ed$junk_noise_dist <- as.integer(junk_noise_dist)
@@ -357,6 +406,8 @@ format_stan_data_joint <- function(sim, use_edna = 1L, use_visual = 1L,
     log_vol_bottle = as.array(ed$log_vol_bottle),
     # qPCR curves (v1.9) and the Ct-noise SD bound (v1.12)
     qpcr_curve_model = ed$qpcr_curve_model, N_plate = ed$N_plate,
+    alpha_ct_fixed = as.array(if (is.null(ed$alpha_ct_fixed)) numeric(0) else ed$alpha_ct_fixed),
+    beta_ct_fixed = as.array(if (is.null(ed$beta_ct_fixed)) numeric(0) else ed$beta_ct_fixed),
     qpcr_plate_idx = as.array(ed$qpcr_plate_idx), N_std = ed$N_std,
     std_plate_idx = as.array(ed$std_plate_idx), std_detect = as.array(ed$std_detect),
     std_ct = as.array(ed$std_ct), std_log_copies = as.array(ed$std_log_copies),
@@ -366,6 +417,8 @@ format_stan_data_joint <- function(sim, use_edna = 1L, use_visual = 1L,
     ct_sd_cond = ed$ct_sd_cond,
     # Ct mean at the copies given detection (v1.16), metabarcoding read share (v1.15)
     ct_mean_cond = ed$ct_mean_cond, mb_pi_form = ed$mb_pi_form,
+    # Student-t Ct noise (v1.17; 0 = normal)
+    ct_nu = ed$ct_nu,
     # sampling-depth smooth (v1.10; the formatter zeroes log_zsample_effect then)
     K_zdepth = ed$K_zdepth, B_zdepth = ed$B_zdepth, prior_beta_zdepth_sig = ed$prior_beta_zdepth_sig,
     # noise terms only when the eDNA data are used (else they would be
@@ -417,7 +470,8 @@ format_stan_data_joint <- function(sim, use_edna = 1L, use_visual = 1L,
     b_min = as.array(pick("b_min")),
     # prediction grid and predictive summaries (generated quantities only)
     N_pred = nrow(pred), pred_coords = matrix(norm(pred[, c("X", "Y")]), nrow(pred), 2),
-    B_bathy_pred = matrix(B_pred, nrow(pred), ed$K_bathy), use_ppc = as.integer(use_ppc)
+    B_bathy_pred = matrix(B_pred, nrow(pred), ed$K_bathy), use_ppc = as.integer(use_ppc),
+    use_log_lik = as.integer(use_log_lik)
   )
   attr(sd, "gp_prior") <- gp_prior
   attr(sd, "species") <- sp_all

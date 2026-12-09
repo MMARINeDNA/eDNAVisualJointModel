@@ -238,9 +238,13 @@ jt <- NULL
 mins <- timed(jt <- tryCatch({
   jsm <- simulate_joint(seed = 2L, n_stations = 120L, n_transects = 12L, gp_params = gp_smoke)
   # adapt_delta 0.9: with HSGP4eDNA v1.12's simulator and wider GP SD prior these
-  # short fits had an occasional divergence at the default 0.85 (2 of 4 seeds)
+  # short fits had an occasional divergence at the default 0.85 (2 of 4 seeds).
+  # Non-centred junk noise: the centred form gave theta_junk R-hat 1.12 (bulk
+  # ESS 25) at seed 42; non-centred, max R-hat 1.04, and E-BFMI rose from
+  # 0.27-0.31 to 0.43-0.51 (2026-12-06, starting values fixed by rounding)
   fit_joint(jsm, "joint", chains = 2L, warmup = 250L, sample = 250L, M_max = 64L,
-            adapt_delta = 0.9, pred = pred_grid_domain(jsm$meta$domain, 100))
+            adapt_delta = 0.9, junk_noise_dist = 2L,
+            pred = pred_grid_domain(jsm$meta$domain, 100))
 }, error = function(e) { message("  ERROR: ", conditionMessage(e)); NULL }))
 cat(sprintf("  %.1f min\n", mins))
 check("joint", "ran", !is.null(jt), if (is.null(jt)) "error" else "ok")
@@ -276,7 +280,11 @@ if (!is.null(jt)) {
 # On it, 2 x 250 gave max R-hat 1.10 (seed 42) and 1.25-2.28 (seed 43, low
 # E-BFMI); 2 x 500 gave 1.05 (seed 42). The same model on the pre-v1.14 field
 # draw (FIELD_DRAW=eigen) mixes as before at 2 x 250 (1.04-1.05), so this is
-# the dataset, not the model. The case stays fragile at this size.
+# the dataset, not the model. Those runs were not exactly repeatable: R's
+# multithreaded BLAS changed the starting values in their last digits, which
+# fit_joint() now rounds away. With repeatable starts, 2 x 500 gave 1.47 at
+# seed 42, all of it theta_junk[1] (bulk ESS 4) in the centred junk noise; the
+# non-centred form gave 1.015 (2026-12-06), so the case uses it.
 # -----------------------------------------------------------------------------
 cat("=== [joint_bft] hsgp_joint with sea state ===\n")
 jb <- NULL
@@ -284,7 +292,7 @@ mins <- timed(jb <- tryCatch({
   jsb <- simulate_joint(seed = 2L, n_stations = 120L, n_transects = 12L, gp_params = gp_smoke,
                         sea_state = TRUE)
   fit_joint(jsb, "joint", chains = 2L, warmup = 500L, sample = 500L, M_max = 64L,
-            bft_species = "humpback", adapt_delta = 0.9)
+            bft_species = "humpback", adapt_delta = 0.9, junk_noise_dist = 2L)
 }, error = function(e) { message("  ERROR: ", conditionMessage(e)); NULL }))
 cat(sprintf("  %.1f min\n", mins))
 check("joint_bft", "ran", !is.null(jb), if (is.null(jb)) "error" else "ok")
@@ -312,8 +320,11 @@ mins <- timed(je <- tryCatch({
                         edna_obs_args = list(qpcr_plates = list(n_field = 4L, n_std_only = 1L),
                                              mb_dilution = c(1, 5, 10)))
   # non-centred junk noise: with the dilutions modelled the junk spread is near
-  # 0 on this simulator, where the centred form mixes badly (cv_junk R-hat 1.58)
-  r <- fit_joint(jse, "joint", chains = 2L, warmup = 250L, sample = 250L, M_max = 64L,
+  # 0 on this simulator, where the centred form mixes badly (cv_junk R-hat 1.58).
+  # 500 + 500 draws: at 2 x 250 the hake bottle noise mixed slowly
+  # (theta_bottle[1] R-hat 1.10, bulk ESS 14, seed 42); 2 x 500 gave 1.025
+  # (2026-12-06)
+  r <- fit_joint(jse, "joint", chains = 2L, warmup = 500L, sample = 500L, M_max = 64L,
                  adapt_delta = 0.9, qpcr_curve = "estimated", zdepth = "smooth",
                  junk_noise_dist = 2L)
   a <- r$fit$summary("alpha_ct_plate", median = stats::median)$median
