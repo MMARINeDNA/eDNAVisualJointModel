@@ -176,9 +176,27 @@ joint_field_agreement <- function(sim, max_km = 10) {
 #   vis_species           line-transect species with the visibility covariate
 #                         on detection. Default: each species' `use_vis` setting
 #                         in sp_params (none if unset). character(0) = none.
-#   qpcr_curve            "fixed" (one known curve) or "estimated" (per-plate
+#   qpcr_curve            "fixed" (one known curve), "estimated" (per-plate
 #                         curves from the standards, which the eDNA object must
-#                         carry as observed$qpcr_std_*; HSGP4eDNA v1.9)
+#                         carry as observed$qpcr_std_*; HSGP4eDNA v1.9) or
+#                         "plates" (per-plate curves given as data, from a
+#                         standards-only fit: plate_curves, else the eDNA
+#                         object's truth$qpcr_params$plates or
+#                         truth$qpcr_curves, with the fixed Ct-noise terms and
+#                         detection rate of truth$qpcr_params; HSGP4eDNA v1.18)
+#   plate_curves          data frame with alpha_ct and beta_ct per plate (in
+#                         plate-index order) for qpcr_curve = "plates"; NULL
+#                         takes them from the eDNA object
+#   qpcr_shared           list replacing the fixed Ct-noise terms and detection
+#                         rate (any of gamma0_ct, gamma1_ct, sigma0_ct, kappa),
+#                         e.g. from the standards-only fit that gave
+#                         plate_curves; NULL keeps the eDNA object's
+#   bottle_noise_dist     between-bottle noise family: 1 = gamma (HSGP4eDNA's
+#                         default), 2 = non-centred lognormal (cv_bottle is
+#                         then the SD of log g); NULL keeps the default
+#   bottle_theta          "shared" (one bottle spread for all species) or
+#                         "species" (one each); NULL keeps HSGP4eDNA's default
+#                         (its BOTTLE_THETA environment variable, "shared")
 #   zdepth                "none" or "smooth" (per-species spline in sampling
 #                         depth on the eDNA copies; HSGP4eDNA v1.10; needs at
 #                         least four distinct sampling depths)
@@ -248,7 +266,8 @@ format_stan_data_joint <- function(sim, use_edna = 1L, use_visual = 1L,
                                    bft_species = NULL,
                                    vis_species = NULL,
                                    nb_species = NULL, nb_inv_sqrt_sd = 1.0,
-                                   qpcr_curve = c("fixed", "estimated"),
+                                   qpcr_curve = c("fixed", "estimated", "plates"),
+                                   plate_curves = NULL, qpcr_shared = NULL,
                                    zdepth = c("none", "smooth"),
                                    ct_sd = c("expected", "conditional"),
                                    ct_mean = c("expected", "conditional"),
@@ -256,6 +275,7 @@ format_stan_data_joint <- function(sim, use_edna = 1L, use_visual = 1L,
                                    mb_pi = c("SheltonEtAl2026_ModelB", "KachelEtAl_bbqm"),
                                    edna_data = c("all", "mb"),
                                    junk_noise_dist = NULL,
+                                   bottle_noise_dist = NULL, bottle_theta = NULL,
                                    pred = NULL, use_ppc = 1L, use_log_lik = 0L,
                                    HSGP_M = NULL, HSGP_C = c(1.5, 1.5),
                                    M_max = GP_BASIS_BUDGET) {
@@ -272,7 +292,12 @@ format_stan_data_joint <- function(sim, use_edna = 1L, use_visual = 1L,
 
   # eDNA observation data (its own coords / GP prior / basis are replaced below)
   ed  <- format_stan_data_gp2d_bathysp(sim$edna, prediction_n = 2L, mb_phi = "empirical",
-                                       qpcr_curve = qpcr_curve, zdepth = zdepth)$stan_data
+                                       qpcr_curve = qpcr_curve, zdepth = zdepth,
+                                       plate_curves = plate_curves)$stan_data
+  if (!is.null(qpcr_shared)) {
+    stopifnot(all(names(qpcr_shared) %in% c("gamma0_ct", "gamma1_ct", "sigma0_ct", "kappa")))
+    ed[names(qpcr_shared)] <- lapply(qpcr_shared, as.numeric)
+  }
   ed$ct_sd_cond <- as.integer(ct_sd == "conditional")
   ed$ct_mean_cond <- as.integer(ct_mean == "conditional")
   ed$ct_nu <- as.numeric(ct_nu)
@@ -282,6 +307,11 @@ format_stan_data_joint <- function(sim, use_edna = 1L, use_visual = 1L,
     ed$qpcr_sample_idx <- ed$qpcr_detect <- ed$qpcr_plate_idx <- integer(0)
     ed$qpcr_ct <- ed$qpcr_log_dilution <- numeric(0)
   }
+  if (!is.null(bottle_noise_dist)) {
+    stopifnot(bottle_noise_dist %in% 1:2)
+    ed$bottle_noise_dist <- as.integer(bottle_noise_dist)
+  }
+  if (!is.null(bottle_theta)) ed$bottle_theta_shared <- as.integer(match.arg(bottle_theta, c("shared", "species")) == "shared")
   if (!is.null(junk_noise_dist)) {
     stopifnot(junk_noise_dist %in% 1:2)
     ed$junk_noise_dist <- as.integer(junk_noise_dist)
@@ -376,6 +406,8 @@ format_stan_data_joint <- function(sim, use_edna = 1L, use_visual = 1L,
     log_vol_bottle = as.array(ed$log_vol_bottle),
     # qPCR curves (v1.9) and the Ct-noise SD bound (v1.12)
     qpcr_curve_model = ed$qpcr_curve_model, N_plate = ed$N_plate,
+    alpha_ct_fixed = as.array(if (is.null(ed$alpha_ct_fixed)) numeric(0) else ed$alpha_ct_fixed),
+    beta_ct_fixed = as.array(if (is.null(ed$beta_ct_fixed)) numeric(0) else ed$beta_ct_fixed),
     qpcr_plate_idx = as.array(ed$qpcr_plate_idx), N_std = ed$N_std,
     std_plate_idx = as.array(ed$std_plate_idx), std_detect = as.array(ed$std_detect),
     std_ct = as.array(ed$std_ct), std_log_copies = as.array(ed$std_log_copies),

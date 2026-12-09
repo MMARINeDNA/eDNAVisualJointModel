@@ -83,6 +83,9 @@ edna_field_start <- function(sd, mu_junk, log_conv_free = sd$prior_log_conv_mu) 
     if (sd$qpcr_curve_model == 1L) {
       cs <- qpcr_curve_start(sd); pl <- sd$qpcr_plate_idx[det]
       log_well <- (cs$alpha_ct[pl] - sd$qpcr_ct[det]) / cs$beta_ct[pl]
+    } else if (sd$qpcr_curve_model == 2L) {
+      pl <- sd$qpcr_plate_idx[det]
+      log_well <- (sd$alpha_ct_fixed[pl] - sd$qpcr_ct[det]) / sd$beta_ct_fixed[pl]
     } else log_well <- (sd$alpha_ct - sd$qpcr_ct[det]) / sd$beta_ct
     v <- tapply(log_well - lvf - sd$qpcr_log_dilution[det], sd$qpcr_sample_idx[det], mean)
     i <- as.integer(names(v)); target[i, 1] <- dens(v, 1, i)
@@ -190,7 +193,10 @@ real_stan_data <- function(real, mode, opts, conv_free = c("humpback", "pwsd"), 
                                ct_nu = if (is.null(opts$ct_nu)) 0 else opts$ct_nu,
                                mb_pi = if (is.null(opts$mb_pi)) "SheltonEtAl2026_ModelB" else opts$mb_pi,
                                edna_data = if (is.null(opts$edna_data)) "all" else opts$edna_data,
-                               junk_noise_dist = opts$junk_noise_dist, M_max = opts$M_max, ...)
+                               junk_noise_dist = opts$junk_noise_dist, M_max = opts$M_max,
+                               plate_curves = opts$plate_curves, qpcr_shared = opts$qpcr_shared,
+                               bottle_noise_dist = opts$bottle_noise_dist,
+                               bottle_theta = opts$bottle_theta, ...)
   sd$b_min <- as.array(rep(0, sd$L))
   sd
 }
@@ -579,6 +585,10 @@ ppc_edna <- function(fit, sim, sd, sel) {
       be <- unclass(dm(sprintf("beta_ct_plate[%d]", up)))[, w, drop = FALSE]
       g0c <- as.numeric(dm("gamma0_ct_est[1]")); g1c <- as.numeric(dm("gamma1_ct_est[1]"))
       s0c <- as.numeric(dm("sigma0_ct_est[1]"))
+    } else if (sd$qpcr_curve_model == 2L) {     # per-plate curves as data
+      al <- matrix(sd$alpha_ct_fixed[pl], nd, length(qi), byrow = TRUE)
+      be <- matrix(sd$beta_ct_fixed[pl], nd, length(qi), byrow = TRUE)
+      g0c <- rep(sd$gamma0_ct, nd); g1c <- rep(sd$gamma1_ct, nd); s0c <- rep(sd$sigma0_ct, nd)
     } else {
       al <- matrix(sd$alpha_ct, nd, length(qi)); be <- matrix(sd$beta_ct, nd, length(qi))
       g0c <- rep(sd$gamma0_ct, nd); g1c <- rep(sd$gamma1_ct, nd); s0c <- rep(sd$sigma0_ct, nd)

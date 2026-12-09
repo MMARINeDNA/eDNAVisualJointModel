@@ -102,13 +102,25 @@ job() {
     #      the starting values), into outputs/joint/real_ctnu_s<N>
     #      jreal_edna_mbonly: eDNA only with the field qPCR wells dropped
     #      (EDNA_DATA=mb; metabarcoding only), into outputs/joint/real_mbonly
+    #      jreal_<mode>_plates[_s<N>]: as _ctnu, with the per-plate qPCR curves
+    #      fixed at the standards-only fit with the same Ct settings
+    #      (QPCR_CURVE=plates, HSGP4eDNA v1.18; data/processed/
+    #      qpcr_standard_curves_cond_t3.rds from R/fit_qpcr_standards.r with
+    #      CT_COND=1 CT_NU=3) and lognormal bottle noise with one spread per
+    #      species (BOTTLE_DIST=lognormal BOTTLE_THETA=species), into
+    #      outputs/joint/real_plates[_s<N>], keeping the chain CSVs there
     jreal_edna_mbonly)
       MODES=edna EDNA_DATA=mb OUT=outputs/joint/real_mbonly \
         CSV_DIR=outputs/joint/real_mbonly/csv_edna Rscript R/fit_joint_real.r ;;
     jreal_*)
-      [[ $1 =~ ^jreal_(edna|visual|joint|joint_conv)(_ctcond|_ctmean|_ctnu(_s[0-9]+)?)?$ ]] ||
-        { echo "bad job name $1 (jreal_<edna|visual|joint|joint_conv>[_ctcond|_ctmean|_ctnu[_s<N>]])"; exit 2; }
-      if [[ ${BASH_REMATCH[2]} == _ctnu* ]]; then
+      [[ $1 =~ ^jreal_(edna|visual|joint|joint_conv)(_ctcond|_ctmean|_ctnu(_s[0-9]+)?|_plates(_s[0-9]+)?)?$ ]] ||
+        { echo "bad job name $1 (jreal_<edna|visual|joint|joint_conv>[_ctcond|_ctmean|_ctnu[_s<N>]|_plates[_s<N>]])"; exit 2; }
+      if [[ ${BASH_REMATCH[2]} == _plates* ]]; then
+        local s=${BASH_REMATCH[4]#_s} dir=outputs/joint/real_plates${BASH_REMATCH[4]}
+        MODES=${BASH_REMATCH[1]} QPCR_CURVE=plates CT_SD=conditional CT_MEAN=conditional CT_NU=3 \
+          BOTTLE_DIST=lognormal BOTTLE_THETA=species SEED=${s:-42} OUT=$dir \
+          CSV_DIR=$dir/csv_${BASH_REMATCH[1]} Rscript R/fit_joint_real.r
+      elif [[ ${BASH_REMATCH[2]} == _ctnu* ]]; then
         local s=${BASH_REMATCH[3]#_s} dir=outputs/joint/real_ctnu${BASH_REMATCH[3]}
         MODES=${BASH_REMATCH[1]} CT_SD=conditional CT_MEAN=conditional CT_NU=3 SEED=${s:-42} OUT=$dir \
           CSV_DIR=$dir/csv_${BASH_REMATCH[1]} Rscript R/fit_joint_real.r
@@ -293,7 +305,9 @@ stage 6  (real data; 12 cores; visual ~20 h, eDNA and joint ~37 h on a busy stat
          launch jreal_<mode>_ctcond for the Ct SD bounded at low copies,
          jreal_<mode>_ctnu (also the conditional Ct mean and Student-t Ct
          noise, 3 df; 4 cores, ~a day; jreal_<mode>_ctnu_s<N> with seed N),
-         jreal_edna_mbonly for eDNA only without the field qPCR (4 cores, ~a day)
+         jreal_edna_mbonly for eDNA only without the field qPCR (4 cores, ~a day),
+         jreal_<mode>_plates[_s<N>] (as _ctnu with the qPCR curves fixed at the
+         standards-only fit and lognormal per-species bottle noise; 4 cores, ~a day)
 maps and predictive checks: cmpgrid_s1_<mode> (seed 1 with the grid; 4 cores, 1-28 h),
          jreal_visual_b1 (b >= 1; 4 cores, ~21 h), jreal_prior (4 cores, hours),
          jgq_<mode>[_ctmean] (after jreal_<mode>_ctcond or _ctmean; minutes),
