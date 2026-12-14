@@ -13,6 +13,14 @@
 // beta0_p and beta1_p are per plate; sigma0, gamma0, gamma1 and kappa are
 // shared. beta1_p <= -1/log(2): copies can at most double each cycle.
 //
+// Options, matching the field model the curves are passed to
+// (HSGP4eDNA's qpcr_curve_model = 2), both off by default (the model above):
+//   ct_cond = 1: the Ct mean and SD at the expected copies given detection,
+//                lambda / (1 - exp(-lambda)) (HSGP4eDNA's ct_mean_cond =
+//                ct_sd_cond = 1); detection unchanged.
+//   ct_nu > 0:   Student-t Ct noise with ct_nu degrees of freedom and scale
+//                sigma_C (HSGP4eDNA v1.17's ct_nu).
+//
 // In the eDNA model's qPCR hurdle (HSGP4eDNA edna_functions.stan):
 //   alpha_ct = beta0_p, beta_ct = -beta1_p, kappa = kappa,
 //   gamma0_ct = gamma0, gamma1_ct = gamma1, sigma0_ct = sigma0,
@@ -34,10 +42,14 @@ data {
   vector[2] gamma0_prior;
   vector[2] gamma1_prior;
   vector[2] logit_kappa_prior;
+  int<lower=0, upper=1> ct_cond;
+  real<lower=0> ct_nu;                     // 0 = normal
 }
 
 transformed data {
   vector[N] log_lam = log(vol_reaction * K);
+  // log copies at which the Ct mean and SD are evaluated
+  vector[N] log_lc = ct_cond == 1 ? log_lam - log1m_exp(-exp(log_lam)) : log_lam;
   int N_pos = sum(detect);
   array[N_pos] int pos;
   {
@@ -69,9 +81,11 @@ model {
 
   detect ~ bernoulli(1 - exp(-kappa * exp(log_lam)));
   {
-    vector[N_pos] lp = log_lam[pos];
-    ct[pos] ~ normal(beta0[plate[pos]] + beta1[plate[pos]] .* lp,
-                     sqrt(square(sigma0) + exp(2 * (gamma0 + gamma1 * lp))));
+    vector[N_pos] lp = log_lc[pos];
+    vector[N_pos] mu = beta0[plate[pos]] + beta1[plate[pos]] .* lp;
+    vector[N_pos] sc = sqrt(square(sigma0) + exp(2 * (gamma0 + gamma1 * lp)));
+    if (ct_nu > 0) ct[pos] ~ student_t(ct_nu, mu, sc);
+    else ct[pos] ~ normal(mu, sc);
   }
 }
 
@@ -82,7 +96,9 @@ generated quantities {
   vector[N_plate] efficiency = exp(-1 ./ beta1) - 1;   // fraction more copies per cycle (1 = doubling)
   // Posterior predictive Ct for every standard (for detected ones, the check)
   vector[N] ct_rep;
-  for (i in 1:N)
-    ct_rep[i] = normal_rng(beta0[plate[i]] + beta1[plate[i]] * log_lam[i],
-                           sqrt(square(sigma0) + exp(2 * (gamma0 + gamma1 * log_lam[i]))));
+  for (i in 1:N) {
+    real mu = beta0[plate[i]] + beta1[plate[i]] * log_lc[i];
+    real sc = sqrt(square(sigma0) + exp(2 * (gamma0 + gamma1 * log_lc[i])));
+    ct_rep[i] = ct_nu > 0 ? student_t_rng(ct_nu, mu, sc) : normal_rng(mu, sc);
+  }
 }

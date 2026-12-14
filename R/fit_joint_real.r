@@ -20,14 +20,23 @@
 # group size + Beaufort + visibility; negative-binomial counts for both.
 #
 #   MODES=edna Rscript R/fit_joint_real.r
-# Env: MODES (default "edna,visual,joint_conv"), QPCR_CURVE ("estimated" or
-#      "fixed"), ZDEPTH ("smooth" or "none"), CT_SD ("expected" or
+# Env: MODES (default "edna,visual,joint_conv"), QPCR_CURVE ("estimated",
+#      "fixed", or "plates": per-plate curves fixed at a standards-only fit,
+#      HSGP4eDNA v1.18), STANDARDS (with QPCR_CURVE=plates: the standards-only
+#      fit from R/fit_qpcr_standards.r; default the one whose settings match
+#      CT_SD, CT_MEAN and CT_NU, e.g. data/processed/qpcr_standard_curves_cond_t3.rds),
+#      BOTTLE_DIST ("gamma", HSGP4eDNA's default, or "lognormal": non-centred,
+#      cv_bottle the SD of log g), BOTTLE_THETA ("shared" or "species"), ZDEPTH ("smooth" or "none"), CT_SD ("expected" or
 #      "conditional"), CT_MEAN ("expected" or "conditional": the Ct mean at
-#      the copies given detection, HSGP4eDNA v1.16), MB_PI
-#      ("SheltonEtAl2026_ModelB" or "KachelEtAl_bbqm"), JUNK_NOISE_DIST (2
+#      the copies given detection, HSGP4eDNA v1.16), CT_NU (0: normal Ct
+#      noise; > 0: Student-t Ct noise with that many degrees of freedom,
+#      HSGP4eDNA v1.17), MB_PI
+#      ("SheltonEtAl2026_ModelB" or "KachelEtAl_bbqm"), EDNA_DATA ("all", or "mb":
+#      the field qPCR wells dropped, metabarcoding only), JUNK_NOISE_DIST (2
 #      non-centred, 1 centred), CONV_FREE
 #      (default "humpback,pwsd"), M_MAX (basis budget; 800), CHAINS, WARMUP,
-#      SAMPLE (4 x 1000/1000), ADAPT_DELTA (0.9), TREEDEPTH (12), REFRESH
+#      SAMPLE (4 x 1000/1000), SEED (the sampler seed, which also sets the
+#      starting values; default 42), ADAPT_DELTA (0.9), TREEDEPTH (12), REFRESH
 #      (100), OUT (outputs/joint/real), CSV_DIR (keep the CmdStan chain CSVs
 #      there; default: a temporary folder, deleted at the end), GRID_KM
 #      (prediction grid over water, data/processed/pred_grid_real_<km>km.rds
@@ -47,9 +56,15 @@ MODES <- strsplit(Sys.getenv("MODES", "edna,visual,joint_conv"), ",")[[1]]
 CONV_FREE <- strsplit(Sys.getenv("CONV_FREE", "humpback,pwsd"), ",")[[1]]
 OPTS <- list(qpcr_curve = Sys.getenv("QPCR_CURVE", "estimated"), zdepth = Sys.getenv("ZDEPTH", "smooth"),
              ct_sd = Sys.getenv("CT_SD", "expected"), ct_mean = Sys.getenv("CT_MEAN", "expected"),
-             mb_pi = Sys.getenv("MB_PI", "SheltonEtAl2026_ModelB"), junk_noise_dist = env_int("JUNK_NOISE_DIST", "2"),
+             ct_nu = as.numeric(Sys.getenv("CT_NU", "0")),
+             mb_pi = Sys.getenv("MB_PI", "SheltonEtAl2026_ModelB"),
+             edna_data = Sys.getenv("EDNA_DATA", "all"), junk_noise_dist = env_int("JUNK_NOISE_DIST", "2"),
+             bottle_noise_dist = match(Sys.getenv("BOTTLE_DIST", "gamma"), c("gamma", "lognormal")),
+             bottle_theta = Sys.getenv("BOTTLE_THETA", "shared"),
              M_max = env_int("M_MAX", as.character(GP_BASIS_BUDGET)))
+stopifnot(!is.na(OPTS$bottle_noise_dist), OPTS$bottle_theta %in% c("shared", "species"))
 OUT <- Sys.getenv("OUT", "outputs/joint/real")
+SEED <- env_int("SEED", "42")
 dir.create(OUT, showWarnings = FALSE, recursive = TRUE)
 CSV_DIR <- Sys.getenv("CSV_DIR", "")
 GRID_KM <- as.numeric(Sys.getenv("GRID_KM", "20"))
@@ -58,6 +73,28 @@ grid <- if (GRID_KM > 0) pred_grid_real(GRID_KM)
 if (nzchar(CSV_DIR)) dir.create(CSV_DIR, showWarnings = FALSE, recursive = TRUE)
 
 real <- real_joint_object()
+if (OPTS$qpcr_curve == "plates") {
+  # per-plate curves and the shared Ct-noise terms from a standards-only fit
+  # made with the same Ct settings as this fit
+  if (OPTS$ct_sd != OPTS$ct_mean) stop("QPCR_CURVE=plates needs CT_SD and CT_MEAN equal (the standards fit has one CT_COND)")
+  ct_cond <- as.integer(OPTS$ct_sd == "conditional")
+  std_file <- Sys.getenv("STANDARDS", sprintf("data/processed/qpcr_standard_curves%s.rds",
+                         paste0(if (ct_cond == 1L) "_cond", if (OPTS$ct_nu > 0) sprintf("_t%g", OPTS$ct_nu))))
+  sc <- readRDS(std_file)
+  sc_cond <- if (is.null(sc$meta$ct_cond)) 0L else sc$meta$ct_cond
+  sc_nu <- if (is.null(sc$meta$ct_nu)) 0 else sc$meta$ct_nu
+  if (sc_cond != ct_cond || sc_nu != OPTS$ct_nu)
+    stop(sprintf("%s was fitted with CT_COND=%d CT_NU=%g; this fit has CT_COND=%d CT_NU=%g",
+                 std_file, sc_cond, sc_nu, ct_cond, OPTS$ct_nu))
+  stopifnot(identical(as.character(sc$curves$plate), as.character(real$edna$truth$qpcr_curves$plate)))
+  sh <- setNames(sc$shared$mean, sc$shared$variable)
+  OPTS$qpcr_shared <- list(gamma0_ct = sh[["gamma0"]], gamma1_ct = sh[["gamma1"]],
+                           sigma0_ct = sh[["sigma0"]], kappa = sh[["kappa"]])
+  OPTS$plate_curves <- as.data.frame(sc$curves[, c("plate", "alpha_ct", "beta_ct")])
+  OPTS$standards_file <- std_file
+  cat(sprintf("qPCR curves fixed at %s: %d plates; gamma0 %.3f, gamma1 %.3f, sigma0 %.3f, kappa %.3f\n",
+              std_file, nrow(sc$curves), sh[["gamma0"]], sh[["gamma1"]], sh[["sigma0"]], sh[["kappa"]]))
+}
 cat(sprintf("real data: %d bottles (%d stations), %d qPCR wells, %d standards, %d MB replicates; %d segments\n",
             nrow(real$edna$design$samples), length(unique(real$edna$design$samples$station)),
             length(real$edna$observed$qpcr_sample_idx), length(real$edna$observed$qpcr_std_plate_idx),
@@ -66,18 +103,20 @@ cat(sprintf("real data: %d bottles (%d stations), %d qPCR wells, %d standards, %
 if (length(MODES) && any(nzchar(MODES))) {
   mod <- compile_joint()
   for (m in MODES) {
-    cat(sprintf("\n=== real %s (qPCR curves %s, depth %s, junk noise %s) ===\n", m, OPTS$qpcr_curve,
-                OPTS$zdepth, c("centred", "non-centred")[OPTS$junk_noise_dist]))
+    cat(sprintf("\n=== real %s (qPCR curves %s, depth %s, junk noise %s, bottle noise %s %s; Ct %s/%s, nu %g) ===\n",
+                m, OPTS$qpcr_curve, OPTS$zdepth, c("centred", "non-centred")[OPTS$junk_noise_dist],
+                c("gamma", "lognormal")[OPTS$bottle_noise_dist], OPTS$bottle_theta,
+                OPTS$ct_sd, OPTS$ct_mean, OPTS$ct_nu))
     r <- do.call(fit_joint, c(list(real, if (m == "joint_conv") "joint" else m,
                                    conv_free = if (m == "joint_conv") CONV_FREE else character(0),
                                    mod = mod, chains = env_int("CHAINS", "4"),
                                    warmup = env_int("WARMUP", "1000"), sample = env_int("SAMPLE", "1000"),
                                    adapt_delta = as.numeric(Sys.getenv("ADAPT_DELTA", "0.9")),
                                    max_treedepth = env_int("TREEDEPTH", "12"),
-                                   refresh = env_int("REFRESH", "100"), seed = 42L,
+                                   refresh = env_int("REFRESH", "100"), seed = SEED,
                                    output_dir = if (nzchar(CSV_DIR)) CSV_DIR,
-                                   pred = grid, use_ppc = PPC), OPTS))
-    r$mode <- m; r$opts <- OPTS; r$pred <- grid
+                                   pred = grid, use_ppc = PPC), OPTS[names(OPTS) != "standards_file"]))
+    r$mode <- m; r$opts <- OPTS; r$pred <- grid; r$seed <- SEED
     r$params$mode <- m; r$floor$mode <- m          # fit_joint() labels joint_conv "joint"
     cat(sprintf("%s: %.0f min | divergences %d | treedepth %d | max Rhat %.3f | E-BFMI %s\n",
                 m, r$runtime_min, r$divergences, r$treedepth_hits, r$max_rhat,
@@ -94,7 +133,8 @@ files <- list.files(OUT, "^fit_.*\\.rds$", full.names = TRUE)
 files <- files[basename(files) != "fit_prior.rds"]              # the prior predictive: not in the tables
 if (!length(files)) quit(save = "no")
 res <- lapply(files, readRDS)
-runs <- do.call(rbind, lapply(res, function(r) data.frame(mode = r$mode, runtime_min = r$runtime_min,
+runs <- do.call(rbind, lapply(res, function(r) data.frame(mode = r$mode,
+  seed = if (is.null(r$seed)) 42L else r$seed, runtime_min = r$runtime_min,   # fits before SEED used 42
   divergences = r$divergences, treedepth_hits = r$treedepth_hits, min_ebfmi = min(r$ebfmi), max_rhat = r$max_rhat)))
 params <- do.call(rbind, lapply(res, `[[`, "params"))
 floor  <- do.call(rbind, lapply(res, `[[`, "floor"))
@@ -132,7 +172,7 @@ if (file.exists(file.path(OUT, "fit_prior.rds"))) {
   ggsave(file.path(OUT, "prior_pred.png"),
          plot_prior_pred(readRDS(file.path(OUT, "fit_prior.rds")), post,
                          sprintf("Real data, prior predictive; blue: %s posterior predictive", MODE_LABEL[[post$mode]])),
-         width = 10, height = 8, dpi = 150, bg = "white")
+         width = 10, height = 13, dpi = 150, bg = "white")
 }
 for (m in names(res)) {
   r <- res[[m]]

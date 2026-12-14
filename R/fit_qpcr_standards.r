@@ -8,12 +8,17 @@
 #   Rscript R/fit_qpcr_standards.r
 # Env: RAW_DIR (folder with qPCR_2019A.rds; default data), INHIBIT (standards
 #      with inhibition_rate at or above this are dropped, as in the vignette;
-#      default 0.75), CHAINS, WARMUP, SAMPLE (default 4 x 1000/1000)
-# Out: data/processed/qpcr_standard_curves.rds  per-plate alpha_ct, beta_ct
+#      default 0.75), CHAINS, WARMUP, SAMPLE (default 4 x 1000/1000),
+#      CT_COND (1: Ct mean and SD at the copies given detection; default 0),
+#      CT_NU (Student-t Ct noise with these degrees of freedom; default 0 =
+#      normal). Set them as in the field fit the curves are passed to
+#      (R/fit_joint_real.r with QPCR_CURVE=plates).
+# Out: data/processed/qpcr_standard_curves<TAG>.rds  per-plate alpha_ct, beta_ct
 #        (posterior mean, sd, 95% interval), the shared gamma0, gamma1,
 #        sigma0, kappa, 1000 joint posterior draws, diagnostics and checks;
-#        read by R/01_load_muri.r
-#      outputs/qpcr/standard_curves.{png,csv}, outputs/qpcr/checks.txt
+#        read by R/01_load_muri.r (the default file, no TAG)
+#      outputs/qpcr/standard_curves<TAG>.{png,csv}, outputs/qpcr/checks<TAG>.txt
+#      TAG is empty with the defaults, else e.g. "_cond_t3" (CT_COND=1 CT_NU=3)
 # =============================================================================
 
 suppressMessages({library(cmdstanr); library(posterior); library(dplyr); library(ggplot2)})
@@ -22,6 +27,10 @@ env_int <- function(k, d) as.integer(Sys.getenv(k, d))
 RAW_DIR <- Sys.getenv("RAW_DIR", "data")
 INHIBIT <- as.numeric(Sys.getenv("INHIBIT", "0.75"))
 OUT <- "outputs/qpcr"; dir.create(OUT, showWarnings = FALSE, recursive = TRUE)
+CT_COND <- env_int("CT_COND", "0")
+CT_NU <- as.numeric(Sys.getenv("CT_NU", "0"))
+stopifnot(CT_COND %in% 0:1, is.finite(CT_NU), CT_NU >= 0)
+TAG <- paste0(if (CT_COND == 1L) "_cond", if (CT_NU > 0) sprintf("_t%g", CT_NU))
 VOL_REACTION <- 2      # uL of template per reaction (qPCR vignette: 2 uL for standards and samples)
 
 A  <- readRDS(file.path(RAW_DIR, "qPCR_2019A.rds"))
@@ -38,7 +47,8 @@ cat(sprintf("hake standards: %d wells, %d dropped as inhibited (>= %.2f), %d use
 sdat <- list(N = nrow(st), N_plate = length(plates), plate = st$plate, detect = st$detect,
            ct = st$ct, K = st$copies_ul, vol_reaction = VOL_REACTION,
            beta0_prior = c(40, 5), beta1_prior = c(-1 / log(2), 0.20), beta1_max = -1 / log(2),
-           gamma0_prior = c(0, 2), gamma1_prior = c(-0.2, 0.5), logit_kappa_prior = c(1, 3))
+           gamma0_prior = c(0, 2), gamma1_prior = c(-0.2, 0.5), logit_kappa_prior = c(1, 3),
+           ct_cond = CT_COND, ct_nu = CT_NU)
 
 mod <- cmdstan_model("stan/qpcr_standards.stan")
 set.seed(1)
@@ -82,15 +92,18 @@ res <- list(curves = curves, shared = shared,
               (\(d) d[round(seq(1, nrow(d), length.out = 1000)), ])(),
             meta = list(source = "qPCR_2019A.rds (hake standards)", vol_reaction = VOL_REACTION,
                         inhibit_cutoff = INHIBIT, n_standards = nrow(st), n_dropped_inhibited = n_all - nrow(st),
+                        ct_cond = CT_COND, ct_nu = CT_NU,
                         model = "stan/qpcr_standards.stan", fitted = Sys.time()),
             diagnostics = list(divergences = sum(diag$num_divergent), treedepth = sum(diag$num_max_treedepth),
                                max_rhat = max_rhat, ebfmi = diag$ebfmi),
             checks = list(ct_coverage_95 = cover, detection = det_tab, negatives = neg))
 dir.create("data/processed", showWarnings = FALSE, recursive = TRUE)
-saveRDS(res, "data/processed/qpcr_standard_curves.rds")
-write.csv(curves, file.path(OUT, "standard_curves.csv"), row.names = FALSE)
+saveRDS(res, sprintf("data/processed/qpcr_standard_curves%s.rds", TAG))
+write.csv(curves, file.path(OUT, sprintf("standard_curves%s.csv", TAG)), row.names = FALSE)
 
-sink(file.path(OUT, "checks.txt"), split = TRUE)
+sink(file.path(OUT, sprintf("checks%s.txt", TAG)), split = TRUE)
+cat(sprintf("Ct mean and SD at %s copies; Ct noise %s\n", if (CT_COND == 1L) "the conditional" else "the expected",
+            if (CT_NU > 0) sprintf("Student-t, %g df", CT_NU) else "normal"))
 cat(sprintf("divergences %d | treedepth %d | max Rhat %.3f\n", res$diagnostics$divergences,
             res$diagnostics$treedepth, max_rhat))
 cat("shared parameters:\n"); print(as.data.frame(shared), digits = 3)
@@ -104,7 +117,8 @@ sink()
 
 # ---- Figure -------------------------------------------------------------------
 grid <- expand.grid(plate = plates, K = 10^seq(0, 5, length.out = 30)) |>
-  left_join(curves, by = "plate") |> mutate(ct = alpha_ct - beta_ct * log(VOL_REACTION * K))
+  left_join(curves, by = "plate") |>
+  mutate(ct = alpha_ct - beta_ct * (log(VOL_REACTION * K) - if (CT_COND == 1L) log(-expm1(-VOL_REACTION * K)) else 0))
 g <- ggplot(st |> filter(detect == 1), aes(copies_ul, ct)) +
   geom_line(data = grid, aes(K, ct, group = plate), colour = "grey60", linewidth = 0.3) +
   geom_point(size = 0.7, alpha = 0.6, colour = "#0072B2") +
@@ -112,5 +126,5 @@ g <- ggplot(st |> filter(detect == 1), aes(copies_ul, ct)) +
   scale_x_log10() + labs(x = "standard concentration (copies per uL)", y = "Ct",
                          title = sprintf("Hake qPCR standards, %d plates: per-plate fitted curves (grey)", length(plates)),
                          subtitle = "Crosses at Ct 41: non-detects") + theme_bw()
-ggsave(file.path(OUT, "standard_curves.png"), g, width = 7, height = 5, dpi = 130)
-cat("Saved data/processed/qpcr_standard_curves.rds and", OUT, "\n")
+ggsave(file.path(OUT, sprintf("standard_curves%s.png", TAG)), g, width = 7, height = 5, dpi = 130)
+cat(sprintf("Saved data/processed/qpcr_standard_curves%s.rds and %s\n", TAG, OUT))

@@ -16,10 +16,11 @@
 //      g_is between-bottle noise (one shared theta), g_i,junk junk noise
 //      (own theta_junk). Each qPCR well and metabarcoding replicate adds its
 //      log dilution to the aliquot fraction. The qPCR standard curve is fixed
-//      (qpcr_curve_model = 0) or, per plate, estimated jointly from the
-//      standards and the field wells (qpcr_curve_model = 1).
+//      (qpcr_curve_model = 0), per plate estimated jointly from the
+//      standards and the field wells (qpcr_curve_model = 1), or per plate
+//      given as data from a standards-only fit (qpcr_curve_model = 2).
 //   With no dilutions, every bottle at log_vol_filtered, the fixed curve,
-//   ct_sd_cond = ct_mean_cond = 0, K_zdepth = 0 and mb_pi_form = 1 this is
+//   ct_sd_cond = ct_mean_cond = 0, ct_nu = 0, K_zdepth = 0 and mb_pi_form = 1 this is
 //   the eDNA model of HSGP4eDNA v1.5 exactly (tests/joint_exactness.R).
 //   Every species' metabarcoding amplification weight is 1 (MarVer1
 //   amplifies the three species equally; HSGP4eDNA v1.13's weights are not
@@ -49,6 +50,14 @@
 //   det_pdf, det_size  with use_ppc = 1: predictive density of the detected
 //                    perpendicular distances and probability of each detected
 //                    group-size bin, per line-transect species
+//   log_lik_*        with use_log_lik = 1: the likelihood terms one data point
+//                    at a time, for LOO (R/loo_joint.r): log_lik_qpcr per
+//                    field well, log_lik_std per qPCR standard (estimated
+//                    curves only), log_lik_mb per metabarcoding replicate,
+//                    log_lik_det per detection (stacked as det_x), log_lik_seg
+//                    per line-transect species and segment. They are computed
+//                    whatever use_edna and use_visual are, and with both on
+//                    they sum to the model block's likelihood
 //
 // Switches (data):
 //   use_edna = 0    drop the eDNA likelihood (visual-only fit)
@@ -129,8 +138,11 @@ data {
   // qPCR standard curves estimated in the model (HSGP4eDNA v1.9).
   // qpcr_curve_model = 0: the fixed curve above. 1: intercept and slope per
   // plate (slope >= beta_ct_min), Ct-noise terms and detection rate shared,
-  // from the standards and the field wells.
-  int<lower=0, upper=1> qpcr_curve_model;
+  // from the standards and the field wells. 2 (HSGP4eDNA v1.18): intercept
+  // and slope per plate given as data (alpha_ct_fixed, beta_ct_fixed below),
+  // with the fixed Ct-noise terms and detection rate above, from a
+  // standards-only fit beforehand; field wells only, the standards unused.
+  int<lower=0, upper=2> qpcr_curve_model;
   int<lower=1> N_plate;
   array[N_qpcr_long] int<lower=1, upper=N_plate> qpcr_plate_idx;
   int<lower=0> N_std;
@@ -145,6 +157,9 @@ data {
   vector[2] prior_gamma1_ct;
   real<lower=0> prior_sigma0_ct_sig;
   vector[2] prior_logit_kappa;
+  // per-plate curves as data (qpcr_curve_model = 2)
+  vector[N_plate * (qpcr_curve_model == 2)] alpha_ct_fixed;
+  vector<lower=0>[N_plate * (qpcr_curve_model == 2)] beta_ct_fixed;
   // Ct-noise SD at very low copies (HSGP4eDNA v1.12): 0 = at the expected
   // copies; 1 = at the expected copies given detection, bounded by one copy
   int<lower=0, upper=1> ct_sd_cond;
@@ -152,6 +167,11 @@ data {
   // (the qPCR vignette); 1 = at the expected copies given detection,
   // lam / (1 - exp(-lam)), as Shelton et al. (2026) and bbqm
   int<lower=0, upper=1> ct_mean_cond;
+  // Ct noise of a detected well (HSGP4eDNA v1.17): 0 = normal (the model up
+  // to here); > 0 = Student-t with ct_nu degrees of freedom and the same
+  // scale, so a few very late detections can be outliers (Shelton et al.
+  // 2022 used t errors with 3 degrees of freedom); ct_nu is data
+  real<lower=0> ct_nu;
   // Metabarcoding expected read share (HSGP4eDNA v1.15): 1 =
   // SheltonEtAl2026_ModelB, every category at its copies given presence (the
   // model up to here); 2 = KachelEtAl_bbqm, the other categories at their
@@ -239,9 +259,11 @@ data {
   matrix[N_pred, D1] pred_coords;          // normalised by the domain
   matrix[N_pred, K_bathy] B_bathy_pred;
   int<lower=0, upper=1> use_ppc;           // detected distance and group-size summaries
+  int<lower=0, upper=1> use_log_lik;       // pointwise log-likelihoods (LOO)
 }
 
 transformed data {
+  int est_curve = qpcr_curve_model == 1;   // 1: curves estimated in the model
   matrix[N, M]     PHI     = hsgp_phi(L_hsgp, INDICES, coords);
   matrix[n_seg, M] PHI_seg = hsgp_phi(L_hsgp, INDICES, seg_coords);
   matrix[N_pred, M] PHI_pred = hsgp_phi(L_hsgp, INDICES, pred_coords);
@@ -323,12 +345,12 @@ parameters {
   vector<lower=0>[use_junk_noise] cv_junk;
   vector[n_conv_free] log_conv_free;
   // qPCR standard curves (qpcr_curve_model = 1)
-  vector[N_plate * qpcr_curve_model] alpha_ct_plate;
-  vector<lower=beta_ct_min>[N_plate * qpcr_curve_model] beta_ct_plate;
-  vector[qpcr_curve_model] gamma0_ct_est;
-  vector[qpcr_curve_model] gamma1_ct_est;
-  vector<lower=0>[qpcr_curve_model] sigma0_ct_est;
-  vector[qpcr_curve_model] logit_kappa_est;
+  vector[N_plate * est_curve] alpha_ct_plate;
+  vector<lower=beta_ct_min>[N_plate * est_curve] beta_ct_plate;
+  vector[est_curve] gamma0_ct_est;
+  vector[est_curve] gamma1_ct_est;
+  vector<lower=0>[est_curve] sigma0_ct_est;
+  vector[est_curve] logit_kappa_est;
   matrix[S, K_zdepth] beta_zdepth;         // sampling-depth spline coefficients
 
   // Visual observation model, per line-transect species
@@ -452,20 +474,26 @@ model {
   // (the standards inform the curves only when the eDNA data are used)
   if (use_edna == 1) {
     if (qpcr_curve_model == 0) {
-      target += sum(edna_qpcr_loglik_offset(qpcr_sample_idx, qpcr_detect, qpcr_ct,
+      target += sum(edna_qpcr_loglik_offset_t(qpcr_sample_idx, qpcr_detect, qpcr_ct,
                                             log_lambda_edna[, 1], qpcr_log_offset,
                                             alpha_ct, beta_ct, kappa,
-                                            gamma0_ct, gamma1_ct, sigma0_ct, ct_sd_cond, ct_mean_cond));
-    } else {
+                                            gamma0_ct, gamma1_ct, sigma0_ct, ct_sd_cond, ct_mean_cond, ct_nu));
+    } else if (qpcr_curve_model == 1) {
       // field wells and standards, through the same per-plate curves
       real kappa_q = inv_logit(logit_kappa_est[1]);
-      target += sum(edna_qpcr_plate_loglik(qpcr_detect, qpcr_ct,
+      target += sum(edna_qpcr_plate_loglik_t(qpcr_detect, qpcr_ct,
                       log_lambda_edna[qpcr_sample_idx, 1] + qpcr_log_offset, qpcr_plate_idx,
                       alpha_ct_plate, beta_ct_plate, kappa_q,
-                      gamma0_ct_est[1], gamma1_ct_est[1], sigma0_ct_est[1], ct_sd_cond, ct_mean_cond));
-      target += sum(edna_qpcr_plate_loglik(std_detect, std_ct, std_log_copies, std_plate_idx,
+                      gamma0_ct_est[1], gamma1_ct_est[1], sigma0_ct_est[1], ct_sd_cond, ct_mean_cond, ct_nu));
+      target += sum(edna_qpcr_plate_loglik_t(std_detect, std_ct, std_log_copies, std_plate_idx,
                       alpha_ct_plate, beta_ct_plate, kappa_q,
-                      gamma0_ct_est[1], gamma1_ct_est[1], sigma0_ct_est[1], ct_sd_cond, ct_mean_cond));
+                      gamma0_ct_est[1], gamma1_ct_est[1], sigma0_ct_est[1], ct_sd_cond, ct_mean_cond, ct_nu));
+    } else {
+      // per-plate curves as data: the field wells only
+      target += sum(edna_qpcr_plate_loglik_t(qpcr_detect, qpcr_ct,
+                      log_lambda_edna[qpcr_sample_idx, 1] + qpcr_log_offset, qpcr_plate_idx,
+                      alpha_ct_fixed, beta_ct_fixed, kappa,
+                      gamma0_ct, gamma1_ct, sigma0_ct, ct_sd_cond, ct_mean_cond, ct_nu));
     }
     // equal amplification weights (log 0); mb_pi_form = 1 with them is
     // edna_mb_loglik_offset() exactly
@@ -515,8 +543,8 @@ generated quantities {
   for (l in 1:L) p_det[l] = mean(esw_bft[l][seg_bft]) / w[l];
   vector[n_nb_sp] phi_nb = inv_square(inv_sqrt_phi_nb);   // NB size (NB species only)
   // qPCR curves in the eDNA model's terms (qpcr_curve_model = 1)
-  vector[qpcr_curve_model] kappa_qpcr = inv_logit(logit_kappa_est);
-  vector[N_plate * qpcr_curve_model] qpcr_efficiency = exp(1 ./ beta_ct_plate) - 1;  // 1 = doubling
+  vector[est_curve] kappa_qpcr = inv_logit(logit_kappa_est);
+  vector[N_plate * est_curve] qpcr_efficiency = exp(1 ./ beta_ct_plate) - 1;  // 1 = doubling
 
   // Field on the prediction grid (log animals / km^2)
   matrix[N_pred, S] log_lambda_pred;
@@ -572,6 +600,56 @@ generated quantities {
       det_pdf[l] = (pdf / tot)';
       det_size[l] = rep_row_vector(0, n_kbin_max);
       det_size[l, 1:nkb] = (sz / tot)';
+    }
+  }
+
+  // Pointwise log-likelihoods (use_log_lik = 1): the model block's terms, one
+  // data point at a time
+  vector[use_log_lik * N_qpcr_long] log_lik_qpcr;
+  vector[use_log_lik * est_curve * N_std] log_lik_std;
+  vector[use_log_lik * N_mb_long] log_lik_mb;
+  vector[use_log_lik * n_det_total] log_lik_det;
+  matrix[use_log_lik * L, n_seg] log_lik_seg;
+  if (use_log_lik == 1) {
+    if (qpcr_curve_model == 0) {
+      log_lik_qpcr = edna_qpcr_loglik_offset_t(qpcr_sample_idx, qpcr_detect, qpcr_ct,
+                                             log_lambda_edna[, 1], qpcr_log_offset,
+                                             alpha_ct, beta_ct, kappa,
+                                             gamma0_ct, gamma1_ct, sigma0_ct, ct_sd_cond, ct_mean_cond, ct_nu);
+    } else if (qpcr_curve_model == 1) {
+      real kappa_q = inv_logit(logit_kappa_est[1]);
+      log_lik_qpcr = edna_qpcr_plate_loglik_t(qpcr_detect, qpcr_ct,
+                       log_lambda_edna[qpcr_sample_idx, 1] + qpcr_log_offset, qpcr_plate_idx,
+                       alpha_ct_plate, beta_ct_plate, kappa_q,
+                       gamma0_ct_est[1], gamma1_ct_est[1], sigma0_ct_est[1], ct_sd_cond, ct_mean_cond, ct_nu);
+      log_lik_std = edna_qpcr_plate_loglik_t(std_detect, std_ct, std_log_copies, std_plate_idx,
+                      alpha_ct_plate, beta_ct_plate, kappa_q,
+                      gamma0_ct_est[1], gamma1_ct_est[1], sigma0_ct_est[1], ct_sd_cond, ct_mean_cond, ct_nu);
+    } else {
+      log_lik_qpcr = edna_qpcr_plate_loglik_t(qpcr_detect, qpcr_ct,
+                       log_lambda_edna[qpcr_sample_idx, 1] + qpcr_log_offset, qpcr_plate_idx,
+                       alpha_ct_fixed, beta_ct_fixed, kappa,
+                       gamma0_ct, gamma1_ct, sigma0_ct, ct_sd_cond, ct_mean_cond, ct_nu);
+    }
+    log_lik_mb = edna_mb_loglik_amp(mb_sample_idx, mb_reads, mb_total,
+                                    log_lambda_edna, mb_log_offset, rep_vector(0, S + 1),
+                                    beta0_phi, gamma0_phi, gamma1_phi, mb_pi_form);
+    for (l in 1:L) {
+      int n_l = n_det[l];
+      if (n_l > 0) {
+        array[n_l] int db = segment(det_bft, det_start[l], n_l);
+        log_lik_det[det_start[l]:(det_start[l] + n_l - 1)] = lt_detection_loglik(
+          segment(det_x, det_start[l], n_l), segment(det_s, det_start[l], n_l), w[l],
+          use_size_covar[l], det_key[l], log_sigma_bft[l][db], beta_size[l],
+          s_centre[l], b_hr[l], group_size_dist[l], mu_s[l], phi_s[l], mu_log_s[l], sigma_log_s[l],
+          esw_bft[l][db]);
+      }
+      log_lik_seg[l] = (use_nb[l] == 1
+        ? lt_segment_loglik_nb(seg_count[l], seg_l, log_lambda_seg[, lt_species_idx[l]],
+                               log(mean_group_size[l]), esw_bft[l][seg_bft],
+                               inv_square(inv_sqrt_phi_nb[nb_pos[l]]))
+        : lt_segment_loglik(seg_count[l], seg_l, log_lambda_seg[, lt_species_idx[l]],
+                            log(mean_group_size[l]), esw_bft[l][seg_bft]))';
     }
   }
 }

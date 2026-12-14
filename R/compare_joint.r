@@ -22,6 +22,16 @@
 #      instead of simulating SEED here), GRID_KM (prediction grid spacing for
 #      the maps, default 20; 0 = none), PPC (1 = predictive-check summaries,
 #      default),
+#      QPCR_PLATES (1: a standard curve per plate, with its standards, as
+#      the real data; the fit then estimates the curves, QPCR_CURVE=estimated;
+#      default 0), CT_COND (1: the Ct SD and mean at the expected copies given
+#      detection, in the simulation and the fit, as the real fits' fix A;
+#      default 0), CT_NU_SIM (degrees of freedom of the simulated Ct noise:
+#      0, the default, is normal, > 0 Student-t, HSGP4eDNA v1.17), CT_NU (the
+#      fit's; default CT_NU_SIM), QPCR_CURVE and ZDEPTH (the formatter's
+#      switches; defaults "estimated" with QPCR_PLATES=1, else "fixed", and
+#      "none"). With all of these at their defaults the data and fits are as
+#      before.
 #      CHAINS, WARMUP, SAMPLE (default 4 x 800/800), REFRESH (sampler
 #      progress every REFRESH iterations; default 100, 0 = silent), OUT (default
 #      outputs/joint/compare_s<SEED>; with SEA_STATE=1 compare_sea_s<SEED>, or
@@ -54,6 +64,16 @@ NB_SPECIES <- if (NB_SPECIES == "none") character(0) else strsplit(NB_SPECIES, "
 JUNK_NOISE_DIST <- env_int("JUNK_NOISE_DIST", "2")
 ADAPT_DELTA <- as.numeric(Sys.getenv("ADAPT_DELTA", "0.9"))
 GRID_KM <- as.numeric(Sys.getenv("GRID_KM", "20"))
+QPCR_PLATES <- env_int("QPCR_PLATES", "0") == 1L
+CT_COND <- env_int("CT_COND", "0") == 1L
+CT_NU_SIM <- as.numeric(Sys.getenv("CT_NU_SIM", "0"))
+CT_NU <- as.numeric(Sys.getenv("CT_NU", as.character(CT_NU_SIM)))
+QPCR_CURVE <- Sys.getenv("QPCR_CURVE", if (QPCR_PLATES) "estimated" else "fixed")
+ZDEPTH <- Sys.getenv("ZDEPTH", "none")
+# simulate_edna_obs() options; empty when all are off, so the data are as before
+EDNA_OBS_ARGS <- c(if (QPCR_PLATES) list(qpcr_plates = list()),
+                   if (CT_COND) list(ct_sd_cond = TRUE, ct_mean_cond = TRUE),
+                   if (CT_NU_SIM > 0) list(ct_nu = CT_NU_SIM))
 PPC <- env_int("PPC", "1")
 OUT <- Sys.getenv("OUT", sprintf("outputs/joint/compare%s_s%d",
                                  if (!SEA_STATE) "" else if (identical(BFT_SPECIES, character(0)))
@@ -69,7 +89,8 @@ FIT_MODES <- length(MODES) && any(nzchar(MODES))
 # dataset (e.g. one copied from the machine that fitted the other modes).
 sim_file <- file.path(OUT, "sim.rds")
 SIM_FILE <- Sys.getenv("SIM_FILE", "")
-sim <- if (nzchar(SIM_FILE)) readRDS(SIM_FILE) else simulate_joint(seed = SEED, sea_state = SEA_STATE)
+sim <- if (nzchar(SIM_FILE)) readRDS(SIM_FILE) else simulate_joint(seed = SEED, sea_state = SEA_STATE,
+                                                                       edna_obs_args = EDNA_OBS_ARGS)
 if (file.exists(sim_file) && !isTRUE(all.equal(sim, readRDS(sim_file)))) {
   if (FIT_MODES)
     stop(sim_file, " holds a different dataset from this seed's simulation here (another machine or ",
@@ -86,13 +107,17 @@ grid <- if (GRID_KM > 0) pred_grid_domain(sim$meta$domain, GRID_KM)
 if (FIT_MODES) {
   mod <- compile_joint()
   for (m in MODES) {
-    cat(sprintf("\n=== %s (NB: %s; junk noise %s; adapt_delta %.2f) ===\n", m,
+    cat(sprintf("\n=== %s (NB: %s; junk noise %s; adapt_delta %.2f; qPCR curve %s, plates %d; Ct cond %d; Ct nu sim %g, fit %g; zdepth %s) ===\n", m,
                 if (length(NB_SPECIES)) paste(NB_SPECIES, collapse = ",") else "none",
-                c("centred", "non-centred")[JUNK_NOISE_DIST], ADAPT_DELTA))
+                c("centred", "non-centred")[JUNK_NOISE_DIST], ADAPT_DELTA,
+                QPCR_CURVE, QPCR_PLATES, CT_COND, CT_NU_SIM, CT_NU, ZDEPTH))
     r <- fit_joint(sim, if (m == "joint_conv") "joint" else m,
                    conv_free = if (m == "joint_conv") CONV_FREE else character(0),
                    bft_species = BFT_SPECIES, nb_species = NB_SPECIES,
                    junk_noise_dist = JUNK_NOISE_DIST, adapt_delta = ADAPT_DELTA,
+                   qpcr_curve = QPCR_CURVE, zdepth = ZDEPTH,
+                   ct_sd = if (CT_COND) "conditional" else "expected",
+                   ct_mean = if (CT_COND) "conditional" else "expected", ct_nu = CT_NU,
                    pred = grid, use_ppc = PPC,
                    mod = mod, chains = env_int("CHAINS", "4"),
                    warmup = env_int("WARMUP", "800"), sample = env_int("SAMPLE", "800"),
@@ -209,5 +234,5 @@ if (file.exists(file.path(OUT, "fit_prior.rds"))) {
   rp <- readRDS(file.path(OUT, "fit_prior.rds"))
   ggsave(file.path(OUT, "prior_pred.png"),
          plot_prior_pred(rp, res[["joint"]], sprintf("Prior predictive (seed %d%s); blue: joint posterior predictive", SEED, sea_lab)),
-         width = 10, height = 8, dpi = 150, bg = "white")
+         width = 10, height = 13, dpi = 150, bg = "white")
 }

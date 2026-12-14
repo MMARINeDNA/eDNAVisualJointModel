@@ -98,6 +98,9 @@ if (length(files) == 0) {
   ch <- rbindlist(lapply(seq_along(files), function(k) {
     d <- fread(cmd = sprintf("grep -v '^#' '%s'", files[k]), select = c(sc, gr))
     G <- as.matrix(d[, ..gr]); gm <- colMeans(G)
+    # the Ct-noise curve at n copies: the SD of normal Ct noise, or the scale
+    # of Student-t Ct noise (CT_NU > 0; the SD is then larger by
+    # sqrt(nu / (nu - 2)) for nu > 2)
     sd_at <- function(n) sqrt(d$sigma0_ct_est.1^2 + exp(2 * (d$gamma0_ct_est.1 + d$gamma1_ct_est.1 * log(n))))
     out <- data.table(chain = k, draws = nrow(d), lp = mean(d$lp__),
                       cv_bottle = mean(d$cv_bottle.1), theta_bottle = mean(d$theta_bottle.1),

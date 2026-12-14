@@ -83,6 +83,9 @@ edna_field_start <- function(sd, mu_junk, log_conv_free = sd$prior_log_conv_mu) 
     if (sd$qpcr_curve_model == 1L) {
       cs <- qpcr_curve_start(sd); pl <- sd$qpcr_plate_idx[det]
       log_well <- (cs$alpha_ct[pl] - sd$qpcr_ct[det]) / cs$beta_ct[pl]
+    } else if (sd$qpcr_curve_model == 2L) {
+      pl <- sd$qpcr_plate_idx[det]
+      log_well <- (sd$alpha_ct_fixed[pl] - sd$qpcr_ct[det]) / sd$beta_ct_fixed[pl]
     } else log_well <- (sd$alpha_ct - sd$qpcr_ct[det]) / sd$beta_ct
     v <- tapply(log_well - lvf - sd$qpcr_log_dilution[det], sd$qpcr_sample_idx[det], mean)
     i <- as.integer(names(v)); target[i, 1] <- dens(v, 1, i)
@@ -93,7 +96,10 @@ edna_field_start <- function(sd, mu_junk, log_conv_free = sd$prior_log_conv_mu) 
     y[is.na(y)] <- if (all(is.na(y))) sd$prior_mu_sp_mu[s] else min(y, na.rm = TRUE) - 1
     out$mu[s] <- mean(y); out$sigma[s] <- max(sd(y), 0.5)
     A <- sweep(PHI, 2, sqrt_spd(out$sigma[s], rho0), `*`)
-    out$z[s, ] <- t(A) %*% solve(tcrossprod(A) + diag(0.25, N), y - out$mu[s])
+    # rounded: R's BLAS (e.g. multithreaded Accelerate on the Mac) can change
+    # the last digits from run to run, and HMC turns that into different
+    # chains, so the same seed would not give the same fit
+    out$z[s, ] <- signif(t(A) %*% solve(tcrossprod(A) + diag(0.25, N), y - out$mu[s]), 10)
   }
   out
 }
@@ -167,6 +173,32 @@ fit_joint <- function(sim, mode = c("joint", "edna", "visual", "prior"), conv_fr
   runtime_min <- as.numeric(Sys.time() - t0, units = "mins")
   c(list(fit = fit, stan_data = sd, mode = mode, runtime_min = runtime_min),
     if (is.null(sim$field)) summarise_joint_real(fit, sim, sd, mode) else summarise_joint(fit, sim, sd, mode))
+}
+
+# -----------------------------------------------------------------------------
+# real_stan_data(): the Stan data of a finished real-data fit, rebuilt from the
+# options saved in its summary (fit_<mode>.rds $opts), for standalone
+# generated quantities on its chain CSVs (R/gq_joint.r, R/loo_joint.r).
+# Fits from before ct_mean, ct_nu and mb_pi used the expected-copies Ct mean,
+# normal Ct noise and Shelton et al.'s Model B share. b_min = 0: fits made before the hazard-rate
+# bound used b unbounded (the bound changes nothing else in the model).
+# ...: further format_stan_data_joint() arguments (pred, use_ppc, use_log_lik).
+# -----------------------------------------------------------------------------
+real_stan_data <- function(real, mode, opts, conv_free = c("humpback", "pwsd"), ...) {
+  sw <- MODE_SWITCHES[[if (mode == "joint_conv") "joint" else mode]]
+  sd <- format_stan_data_joint(real, use_edna = sw[1], use_visual = sw[2],
+                               conv_free = if (mode == "joint_conv") conv_free else character(0),
+                               qpcr_curve = opts$qpcr_curve, zdepth = opts$zdepth, ct_sd = opts$ct_sd,
+                               ct_mean = if (is.null(opts$ct_mean)) "expected" else opts$ct_mean,
+                               ct_nu = if (is.null(opts$ct_nu)) 0 else opts$ct_nu,
+                               mb_pi = if (is.null(opts$mb_pi)) "SheltonEtAl2026_ModelB" else opts$mb_pi,
+                               edna_data = if (is.null(opts$edna_data)) "all" else opts$edna_data,
+                               junk_noise_dist = opts$junk_noise_dist, M_max = opts$M_max,
+                               plate_curves = opts$plate_curves, qpcr_shared = opts$qpcr_shared,
+                               bottle_noise_dist = opts$bottle_noise_dist,
+                               bottle_theta = opts$bottle_theta, ...)
+  sd$b_min <- as.array(rep(0, sd$L))
+  sd
 }
 
 # Hyperparameters whose R-hat the summaries report (the eDNA options' when on)
@@ -261,6 +293,13 @@ summarise_joint <- function(fit, sim, sd, mode) {
             sprintf("gp_sigma[%d]", 1:S), sprintf("mu_sp[%d]", 1:S))
   truth_v <- c(vapply(gp, `[[`, 0, "lx"), vapply(gp, `[[`, 0, "ly"),
                vapply(gp, `[[`, 0, "sigma"), vapply(gp, `[[`, 0, "mu"))
+  # Estimated qPCR noise and detection terms (shared across plates), against
+  # simulate_edna_obs()'s qpcr_params: the Ct-SD curve and the detection rate
+  qp <- sim$edna$truth$qpcr_params
+  if (sd$use_edna == 1L && isTRUE(sd$qpcr_curve_model == 1L) && !is.null(qp$gamma_0)) {
+    vars <- c(vars, "gamma0_ct_est[1]", "gamma1_ct_est[1]", "sigma0_ct_est[1]", "kappa_qpcr[1]")
+    truth_v <- c(truth_v, qp$gamma_0, qp$gamma_1, qp$sigma_0, qp$kappa)
+  }
   if (sd$n_conv_free > 0) {
     vars <- c(vars, sprintf("log_conv[%d]", sd$conv_free_idx))
     truth_v <- c(truth_v, sd$log_conv_factor[sd$conv_free_idx])
@@ -353,8 +392,8 @@ summarise_grid <- function(fit, sd) {
 #   qpcr     hake qPCR detection rate per sampling depth
 #   qpcr_plate  the same per qPCR plate
 #   ct       per detected well: observed Ct, predictive mean and 90% interval
-#            (the Ct mean and noise as the model's, with ct_mean_cond and
-#            ct_sd_cond)
+#            (the Ct mean and noise as the model's, with ct_mean_cond,
+#            ct_sd_cond and ct_nu)
 #   ct_plate mean Ct of the detected wells per plate: observed against the
 #            replicated mean of the same wells
 #   ct_bottle  spread of Ct between the detected wells of one bottle, over
@@ -368,7 +407,54 @@ ppc_joint <- function(fit, sim, sd, n_draws = 200L) {
   sel <- unique(round(seq(1, nd_all, length.out = min(n_draws, nd_all))))
   prior <- sd$use_edna == 0L && sd$use_visual == 0L
   list(visual = if (sd$L > 0 && (sd$use_visual == 1L || prior)) ppc_visual(fit, sim, sd, sel),
-       edna   = if (sd$use_edna == 1L || prior) ppc_edna(fit, sim, sd, sel))
+       edna   = if (sd$use_edna == 1L || prior) ppc_edna(fit, sim, sd, sel),
+       implied = implied_quantities(fit, sd, sel))
+}
+
+# -----------------------------------------------------------------------------
+# implied_quantities(): what the parameters imply on the natural scales, per
+# draw, summarised over draws (5%, 50%, 95%). From a prior fit (mode "prior")
+# this is the prior predictive check of ROADMAP section 8 item 1; from a
+# posterior fit the same numbers show how far the data moved them.
+#   density     animals / km^2 per species over the survey locations (eDNA
+#               samples and segments): the mean and the 95th percentile
+#   detections  expected detected groups per segment, per line-transect
+#               species: the mean and the 95th percentile over segments
+#   copies_bottle, copies_aliquot  expected copies per bottle (the extract)
+#               and per undiluted aliquot, per eDNA species (not the junk):
+#               the median and the 95th percentile over samples
+# Returns a data frame: quantity, species, stat, lo, med, hi.
+# -----------------------------------------------------------------------------
+implied_quantities <- function(fit, sd, sel) {
+  dm <- function(v) unclass(fit$draws(v, format = "draws_matrix"))[sel, , drop = FALSE]
+  sp <- attr(sd, "species"); S <- sd$S; N <- sd$N; nd <- length(sel)
+  q3 <- function(x) unname(quantile(x, c(0.05, 0.5, 0.95)))
+  row <- function(quantity, species, stat, x) {
+    q <- q3(x); data.frame(quantity = quantity, species = species, stat = stat, lo = q[1], med = q[2], hi = q[3])
+  }
+  q95 <- function(m) apply(m, 1, quantile, 0.95)
+  out <- list()
+  for (s in seq_len(S)) {
+    d <- exp(cbind(dm(sprintf("log_lambda[%d,%d]", seq_len(N), s)),
+                   if (sd$n_seg > 0) dm(sprintf("log_lambda_seg[%d,%d]", seq_len(sd$n_seg), s))))
+    out <- c(out, list(row("density", sp[s], "mean", rowMeans(d)), row("density", sp[s], "q95", q95(d))))
+    c_b <- exp(dm(sprintf("log_lambda_edna[%d,%d]", seq_len(N), s)))
+    c_a <- c_b * sd$vol_aliquot / 100
+    out <- c(out, list(row("copies_bottle", sp[s], "median", apply(c_b, 1, median)),
+                       row("copies_bottle", sp[s], "q95", q95(c_b)),
+                       row("copies_aliquot", sp[s], "median", apply(c_a, 1, median)),
+                       row("copies_aliquot", sp[s], "q95", q95(c_a))))
+  }
+  for (l in seq_len(sd$L)) {
+    s <- sd$lt_species_idx[l]
+    ub <- sort(unique(sd$seg_bft))       # one column per level, then per segment
+    esw <- dm(sprintf("esw_bft[%d,%d]", l, ub))[, match(sd$seg_bft, ub), drop = FALSE]
+    mgs <- as.numeric(dm(sprintf("mean_group_size[%d]", l)))
+    mu <- exp(dm(sprintf("log_lambda_seg[%d,%d]", seq_len(sd$n_seg), s))) / mgs *
+          sweep(esw, 2, 2 * sd$seg_l, "*")
+    out <- c(out, list(row("detections", sp[s], "mean", rowMeans(mu)), row("detections", sp[s], "q95", q95(mu))))
+  }
+  do.call(rbind, out)
 }
 
 # group-size bins of the model (sizes 1..30, then 10% log bins) and classes
@@ -499,6 +585,10 @@ ppc_edna <- function(fit, sim, sd, sel) {
       be <- unclass(dm(sprintf("beta_ct_plate[%d]", up)))[, w, drop = FALSE]
       g0c <- as.numeric(dm("gamma0_ct_est[1]")); g1c <- as.numeric(dm("gamma1_ct_est[1]"))
       s0c <- as.numeric(dm("sigma0_ct_est[1]"))
+    } else if (sd$qpcr_curve_model == 2L) {     # per-plate curves as data
+      al <- matrix(sd$alpha_ct_fixed[pl], nd, length(qi), byrow = TRUE)
+      be <- matrix(sd$beta_ct_fixed[pl], nd, length(qi), byrow = TRUE)
+      g0c <- rep(sd$gamma0_ct, nd); g1c <- rep(sd$gamma1_ct, nd); s0c <- rep(sd$sigma0_ct, nd)
     } else {
       al <- matrix(sd$alpha_ct, nd, length(qi)); be <- matrix(sd$beta_ct, nd, length(qi))
       g0c <- rep(sd$gamma0_ct, nd); g1c <- rep(sd$gamma1_ct, nd); s0c <- rep(sd$sigma0_ct, nd)
@@ -506,7 +596,8 @@ ppc_edna <- function(fit, sim, sd, sel) {
     mct <- al - be * (if (sd$ct_mean_cond == 1L) log_k(lw) else lw)
     lsd <- if (sd$ct_sd_cond == 1L) log_k(lw) else lw
     sct <- sqrt(s0c^2 + exp(2 * (g0c + g1c * lsd)))
-    ct_rep <- mct + sct * matrix(rnorm(length(mct)), nd)
+    nu <- if (is.null(sd$ct_nu)) 0 else sd$ct_nu      # Student-t Ct noise (v1.17)
+    ct_rep <- mct + sct * matrix(if (nu > 0) rt(length(mct), nu) else rnorm(length(mct)), nd)
     det <- sd$qpcr_detect == 1L
     cq <- apply(ct_rep[, det, drop = FALSE], 2, quantile, c(0.05, 0.95))
     out$ct <- data.frame(well = which(det), depth = dq[det], obs = sd$qpcr_ct[det],
@@ -533,4 +624,76 @@ ppc_edna <- function(fit, sim, sd, sel) {
     }
   }
   out
+}
+
+# -----------------------------------------------------------------------------
+# PSIS-LOO by data source (R/loo_joint.r). ll(v) returns a draws_array (iter x
+# chain x points) of the generated quantity v, from a fit or standalone
+# generated quantities with use_log_lik = 1; obj is the simulate_joint() or
+# real_joint_object() object the data came from. One loo object per source
+# the fit used (sd$use_edna, sd$use_visual):
+#   qpcr          hake field qPCR wells (not the standards)
+#   mb            metabarcoding replicates
+#   det_<sp>      detections (perpendicular distance and group size), per
+#                 line-transect species
+#   seg_<sp>      segment counts, per line-transect species
+# unit = "point" leaves out one well, replicate, detection or segment.
+# unit = "group" sums the log-likelihood over a group first and leaves out
+# one group: an eDNA sample (all its wells, or replicates) or a transect (all
+# its segments); detections stay single. Grouping respects the correlation
+# within a sample or transect, but the left-out group's own effects (bottle
+# noise, the field along the transect) are then far from the rest of the
+# data, so expect more high Pareto k (> 0.7: the estimate is unreliable).
+# Returns list(table = one row per source, loo = the loo objects).
+# -----------------------------------------------------------------------------
+loo_joint_sources <- function(ll, sd, obj, unit = c("point", "group"), cores = 1L) {
+  unit <- match.arg(unit)
+  sp <- attr(sd, "species")
+  grp_sum <- function(x, g) {                    # iter x chain x n -> iter x chain x groups
+    d <- dim(x); m <- matrix(x, d[1] * d[2], d[3])
+    gs <- t(rowsum(t(m), g, reorder = TRUE))
+    array(gs, c(d[1], d[2], ncol(gs)))
+  }
+  one <- function(x, g = NULL) {
+    x <- unclass(posterior::as_draws_array(x))
+    if (unit == "group" && !is.null(g)) x <- grp_sum(x, g)
+    loo::loo(x, r_eff = loo::relative_eff(exp(x), cores = cores), cores = cores)
+  }
+  out <- list()
+  if (sd$use_edna == 1L) {
+    if (sd$N_qpcr_long > 0) out$qpcr <- one(ll("log_lik_qpcr"), sd$qpcr_sample_idx)
+    out$mb <- one(ll("log_lik_mb"), sd$mb_sample_idx)
+  }
+  if (sd$use_visual == 1L && sd$L > 0) {
+    lt <- sp[sd$lt_species_idx]
+    seg_tr <- obj$visual$design$segments$transect_id
+    stopifnot(length(seg_tr) == sd$n_seg)
+    start <- cumsum(c(1, sd$n_det))[seq_len(sd$L)]
+    for (l in seq_len(sd$L)) {
+      if (sd$n_det[l] > 0)
+        out[[paste0("det_", lt[l])]] <- one(ll(sprintf("log_lik_det[%d]", start[l] - 1 + seq_len(sd$n_det[l]))))
+      out[[paste0("seg_", lt[l])]] <- one(ll(sprintf("log_lik_seg[%d,%d]", l, seq_len(sd$n_seg))), seg_tr)
+    }
+  }
+  tab <- do.call(rbind, lapply(names(out), function(k) {
+    e <- out[[k]]$estimates; pk <- loo::pareto_k_values(out[[k]])
+    data.frame(source = k, unit = unit, n = length(pk),
+               elpd_loo = e["elpd_loo", "Estimate"], se_elpd_loo = e["elpd_loo", "SE"],
+               p_loo = e["p_loo", "Estimate"], k_over_0.7 = sum(pk > 0.7), max_k = max(pk))
+  }))
+  list(table = tab, loo = out)
+}
+
+# loo_compare() within each source shared by two or more fits. fits: named
+# list of loo_joint_sources() results (names = the fits' modes). One row per
+# source and fit: elpd_diff and se_diff against the best fit on that source.
+loo_joint_compare <- function(fits) {
+  srcs <- unique(unlist(lapply(fits, function(f) names(f$loo))))
+  do.call(rbind, lapply(srcs, function(k) {
+    have <- Filter(function(f) !is.null(f$loo[[k]]), fits)
+    if (length(have) < 2) return(NULL)
+    cmp <- loo::loo_compare(lapply(have, function(f) f$loo[[k]]))
+    data.frame(source = k, fit = rownames(cmp), elpd_diff = cmp[, "elpd_diff"], se_diff = cmp[, "se_diff"],
+               row.names = NULL)
+  }))
 }
