@@ -611,7 +611,7 @@ reached the same way, through the jump host. The rules in
   scp /tmp/hsgp.bundle stats2:/fast_raid/ej45/hsgp.bundle
   ```
 
-  and then on stats2:
+  and then on stats2, **the first time** (the submodule folder is empty):
 
   ```bash
   cd /fast_raid/ej45/eDNAVisualJointModel
@@ -622,7 +622,30 @@ reached the same way, through the jump host. The rules in
   rm /fast_raid/ej45/hsgp.bundle
   ```
 
-  After a submodule bump, repeat this with the new commit.
+  **After a submodule bump** the steps above don't work: once the submodule
+  exists, git ignores the bundle's URL and asks GitHub. Make and copy a new
+  bundle, then fetch it into the submodule directly:
+
+  ```bash
+  cd /fast_raid/ej45/eDNAVisualJointModel
+  git fetch --no-recurse-submodules origin
+  git merge --ff-only @{u}
+  git ls-tree HEAD external/HSGP4eDNA    # the commit the repo expects
+  git -C external/HSGP4eDNA fetch /fast_raid/ej45/hsgp.bundle HEAD
+  git -C external/HSGP4eDNA checkout --detach <that commit>
+  git submodule status                   # no + in front
+  rm /fast_raid/ej45/hsgp.bundle
+  ```
+
+  The same steps work on stats3's checkouts.
+- **Check a finished real fit** (R-hat and ESS over every sampled parameter,
+  and the predictive-check coverage) from its chain CSVs, without copying
+  them. From the Mac:
+
+  ```bash
+  ssh stats2 'cd /fast_raid/ej45/eDNAVisualJointModel && DIR=outputs/joint/real_plates OUT=stdout Rscript -' < R/check_real_fit.r > outputs/joint/real_plates/checks_edna.csv
+  ```
+
 - **Software:** R and the GDAL stack are installed; the R packages and
   CmdStan 2.38.0 were installed as in Part 5, with CmdStan in
   `/fast_raid/ej45/cmdstan` and `CMDSTAN` set in `~/.Renviron` on stats2.

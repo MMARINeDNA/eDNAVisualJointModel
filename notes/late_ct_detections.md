@@ -189,3 +189,13 @@ own region rather than drifting.
 
 **What this does not show:** whether chain 4's region is the posterior mode,
 or whether the hake length-scale floor is a second, separate cause.
+
+## Update 2026-12-14: Student-t Ct errors
+
+With Student-t Ct errors (3 degrees of freedom), the chains no longer split:
+max R-hat 1.026 over the hyperparameters in the real eDNA-only fit
+(`outputs/joint/real_ctnu/real_runs.csv`), and 1.007 with the standard curves
+also fixed from the standards and lognormal bottle noise
+(`outputs/joint/real_plates/real_runs.csv`). Neither fit passes every check:
+the first fails on R-hat, ESS and the length-scale floor, the second on the
+floor only. See `docs/real_edna_convergence.md`, Sections 6 and 7.

@@ -1,7 +1,7 @@
 ---
 title: "Why the real eDNA fits don't converge, and what we have tried"
 subtitle: "An explainer for the eDNAVisualJointModel repository (draft for review)"
-date: "2026-12-06"
+date: "2026-12-14"
 toc: true
 number-sections: true
 ---
@@ -9,9 +9,11 @@ number-sections: true
 > **Status.** Every number here comes from an output file named next to it.
 > All results are on **real data**: the 2019 hake qPCR and the MarVer1
 > metabarcoding of the MURI bottles, restricted to the 35°N study domain.
-> **None of the real eDNA-only or joint fits has converged**, so their
+> The one exception is the recovery test in Section 6.1, which is simulated.
+> **No real eDNA-only or joint fit passes all our checks yet**, so their
 > parameter values are not results. They are quoted only to show *how* the
-> fits fail. One run is still pending: a metabarcoding-only fit (Section 6).
+> fits fail. The latest eDNA-only fit comes close: its chains agree, and it
+> fails only the length-scale check, mainly for hake (Sections 6 and 7).
 
 # The problem in one paragraph
 
@@ -20,12 +22,17 @@ observation models share it: the eDNA one and the visual line-transect one.
 Fitted to the **visual data alone**, the real-data model converges: no
 divergences, max R-hat 1.004 over the hyperparameters
 (`outputs/joint/real/real_runs.csv`). Fitted to the **eDNA data alone**
-(visual likelihood off), it does not, in any of the three versions we have
-run (Section 3). The failure is in **hake**, the only species with qPCR. In
-the latest fit, humpback's and PWSD's field terms mix well, while hake's
-**between-bottle noise** and its **qPCR Ct noise at low copies** do not mix
-at all. The chains each settle on a different split of the same scatter
-between those two terms and stay there.
+(visual likelihood off), it did not, in any of the first three versions we
+ran (Section 3). The failure was in **hake**, the only species with qPCR. In
+the third of those fits, humpback's and PWSD's field terms mixed well, while hake's
+**between-bottle noise** and its **qPCR Ct noise at low copies** did not mix
+at all. The chains each settled on a different split of the same scatter
+between those two terms and stayed there.
+
+**Since then** (Section 6), heavier-tailed Ct errors and standard curves
+fixed from the standards alone have made the chains agree. Two main problems
+remain (Section 7): the fit wants hake length-scales shorter than our basis
+can represent, and it mispredicts how often hake is detected.
 
 # The eDNA observation model, briefly
 
@@ -60,9 +67,9 @@ standards and 1302 metabarcoding replicates (printed by
 `R/fit_joint_real.r`; `logs/jreal_edna_ctmean.log`). Analysis A has three
 hake wells per bottle.
 
-# What we have tried
+# The first three fits
 
-All real fits use `R/fit_joint_real.r`: 4 chains, 1000 warm-up + 1000
+All three used `R/fit_joint_real.r`: 4 chains, 1000 warm-up + 1000
 draws, seed 42, `adapt_delta` 0.9, max treedepth 12, per-plate qPCR curves
 estimated, the sampling-depth smooth, and a basis budget of 800 functions.
 R-hat is the maximum over the hyperparameters. None of the fits had
@@ -168,7 +175,7 @@ expected Ct arbitrarily late. It did not make the chains agree.
 
 **What this does not show:** whether the late wells are real single-copy
 detections or artefacts; whether the hake length-scale floor is a separate,
-second cause; and where each fix-A chain settles (Section 6).
+second cause (Section 7).
 
 # How other models treat the same parts
 
@@ -233,44 +240,173 @@ Sources:
   parameter control both the zeros and the spread, so the two can't trade
   off.
 
-# What is running, and the options
+# What made the chains agree
 
-**Pending (2026-12-06):**
+Since 2026-12-06 we have run three more kinds of real-data fit. Each used 4
+chains of 1000 warm-up + 1000 draws, `adapt_delta` 0.9, max treedepth 12, a
+basis budget of 800 and CmdStan 2.38.0.
 
-- **Metabarcoding-only eDNA fit** (stats3 job `jreal_edna_mbonly`, into
-  `outputs/joint/real_mbonly`). This is the eDNA-only model with the field
-  qPCR wells dropped. The standards stay in, but they no longer touch the
-  field. If hake then converges, the qPCR noise model is the cause. If it
-  doesn't, the hake field itself (length-scale at the floor, depth smooth)
-  is part of the problem.
+- **Metabarcoding only** (`_mbonly`, seed 42): the field qPCR wells are
+  dropped. The Ct noise is the original normal form.
+- **Student-t Ct errors** (`_ctnu`, seeds 42 and 7, HSGP4eDNA v1.17): 3
+  degrees of freedom, as Shelton et al. (2022), with the vignette's SD curve
+  as the scale. The Ct mean and scale are both taken at the copies given
+  detection. The curves are still estimated together with the field wells.
+- **Curves fixed from the standards** (`_plates`, seed 42, HSGP4eDNA v1.18,
+  `4609d26`): the Student-t form, with three more changes:
+  - **Fixed curves.** The per-plate curves, the Ct scale and κ come from a
+    fit to the 659 standards alone, with the same Ct form
+    (`R/fit_qpcr_standards.r`, saved in
+    `data/processed/qpcr_standard_curves_cond_t3.rds`). They enter as data,
+    so the field wells can't change them. The Shelton group now fits its
+    hake qPCR in the same two steps (personal communication, December 2026).
+  - **Lognormal bottle noise** instead of gamma. The gamma has a long tail
+    towards very low bottles; the lognormal is symmetric on the log scale.
+  - **One bottle-noise spread per species** instead of one shared by all
+    three.
 
-**Options for the Ct noise**, all within published forms. Each is an
-opt-in switch in HSGP4eDNA, exact when off.
+"Reported parameters" are the hyperparameters in each fit's
+`real_params.csv`. "All sampled" adds every basis weight and bottle effect.
+Each column comes from `checks_<mode>.csv` in the fit's folder under
+`outputs/joint/`, written by `R/check_real_fit.r`.
 
-1. **Student-t Ct errors, 3 degrees of freedom** (Shelton et al. 2022),
-   keeping the vignette's SD curve as the scale. Late wells become tail
-   events. It adds no parameters. *Built:* HSGP4eDNA v1.17 (`ct_nu`, the
-   degrees of freedom, as data; 0 is the normal), in the joint model as
-   `ct_nu = 3` (`CT_NU=3`). Exact when off, and equal to HSGP4eDNA's own
-   model when on (`tests/joint_exactness.R`). Not yet tested for recovery on
-   simulated data. With t errors the SD curve becomes a scale: the SD of a
-   t with 3 degrees of freedom is √3 times its scale.
-   - **Pending:** the real-data fits with it, stats3 jobs
-     `jreal_edna_ctnu` and `jreal_joint_conv_ctnu` (the conditional Ct SD
-     and Ct mean also on), into `outputs/joint/real_ctnu`.
-2. **The Ct-SD curve from the standards only.** γ0, γ1 and σ0 would be
-   estimated without the field wells, so the field can't stretch the SD at
-   one copy. This departs from the vignette, which fits both together.
-3. **Shelton et al. (2022)'s full Ct form:** a constant Ct scale with
-   Student-t errors.
+| Real-data fit | `_mbonly`, eDNA only | `_ctnu`, eDNA only | `_ctnu_s7`, eDNA only, seed 7 | `_ctnu`, joint, free conversion | **`_plates`, eDNA only** |
+|---|---|---|---|---|---|
+| Max R-hat, reported parameters | 1.036 | 1.026 | 1.017 | 1.015 | **1.007** |
+| Lowest bulk ESS, reported parameters | 105 | 291 | 225 | 372 | **556** |
+| Max R-hat, all sampled | 1.036 | 1.026 | 1.028 | 1.015 | 1.012 |
+| Parameters with R-hat > 1.01, all sampled | 10 | 54 | 168 | 9 | 3 |
+| Divergences | 1 | 0 | 0 | 0 | 0 |
+| Min E-BFMI | 0.41 | 0.54 | 0.51 | 0.50 | 0.80 |
+| Length-scale floor flags (of 6) | 5 | 4 | 4 | 6 | **3** |
+| Run time (hours) | 23 | 40 | 23 | 38 | 70 |
+| **Verdict** | fails: R-hat, ESS, divergence, floor | fails: R-hat, ESS, floor | fails: R-hat, ESS, floor | fails: R-hat, ESS, floor | **fails: floor only** |
+
+None of the fits hit the maximum treedepth. The run times are from shared
+servers (`_plates` on stats2, the others on stats3), so they don't compare
+the models' speed.
+
+**What this shows:**
+
+- **Student-t errors removed the split between chains.** Max R-hat fell from
+  2.32 (fix A) to 1.026, and two seeds give the same bottle noise (below).
+  This fits the explanation in Section 4: a late well becomes a tail event,
+  so it no longer forces a choice between bottle noise and Ct noise.
+- **With the curves fixed as well, the sampler passes every check on the
+  reported parameters.** Three of the 1,539 bottle effects are just over
+  R-hat 1.01 (highest 1.012).
+- **The metabarcoding-only fit mixed far better than the fits with normal Ct
+  errors,** though not well enough to pass. Its worst term is a hake
+  length-scale. So the qPCR noise was the main cause of the split, and the
+  hake field is a smaller, separate difficulty.
+
+**What this does not show:**
+
+- **Which change helped.** `_plates` changed the curves, the bottle-noise
+  distribution and its sharing across species together.
+- **That the result holds for other starts.** `_plates` has run with one seed.
+
+## Recovery on simulated data
+
+One **simulated** dataset (seed 1) was drawn with Student-t Ct errors and
+fitted twice, eDNA only. Both fits fail the diagnostics, so this is
+indicative only: max R-hat 1.032 and min E-BFMI 0.27 for the Student-t fit,
+max R-hat 1.018 for the normal fit
+(`outputs/joint/ctnu_rec_t3_fitt3_s1/` and `ctnu_rec_t3_fitnorm_s1/`,
+`compare_runs.csv`, `compare_recovery.csv`, `compare_field.csv`).
+
+| | Truth | Student-t fit | Normal fit |
+|---|---|---|---|
+| γ0 | 0.30 | 0.38, covered | 0.81, missed |
+| γ1 | −0.30 | −0.38, covered | −0.38, missed |
+| σ0 | 0.23 | 0.25, covered | 0.38, missed |
+| Hake field R² | | 0.909 | 0.908 |
+
+"Covered" means that the truth lies inside the fit's interval. The wrong Ct
+noise distorted the noise terms, but not the hake field.
+
+# What is still wrong
+
+The `_plates` fit is **not yet a result**. Its numbers below describe the
+problems that remain.
+
+## The hake field is at the basis floor
+
+The basis can't represent length-scales shorter than about 40 km on axis 1
+and 70 km on axis 2. Hake's posterior medians are 32 and 46 km, with 98% and
+100% of the posterior near or below the floor
+(`outputs/joint/real_plates/real_floor.csv`). The fitted hake map may
+therefore be smoother than the data support. Humpback on axis 1 is also
+flagged, just over the threshold. Every real eDNA fit so far has hake flagged
+on both axes.
+
+## Bottle noise is larger than paired bottles suggest
+
+The spread of the bottle noise is given here as the SD of log *g*, which
+compares the gamma and the lognormal directly.
+
+| Source (real data) | SD of log *g* | File |
+|---|---|---|
+| `_ctnu`, seed 42 (shared by species) | 2.22 (95% interval 2.02–2.45) | `real_ctnu/checks_edna.csv` |
+| `_ctnu_s7`, seed 7 (shared by species) | 2.22 (2.01–2.48) | `real_ctnu_s7/checks_edna.csv` |
+| `_plates`, hake | 1.58 (1.46–1.70) | `real_plates/checks_edna.csv` |
+| `_plates`, humpback | 2.67 (2.03–3.45) | `real_plates/checks_edna.csv` |
+| `_plates`, PWSD | 2.17 (1.67–2.78) | `real_plates/checks_edna.csv` |
+| **Paired hake bottles, outside the model** | **1.04** (0.92–1.21 across six depths) | `outputs/qpcr/bottle_sd_by_depth_cond.csv` |
+
+The last row uses 691 pairs of bottles from the same station and depth, with
+the estimation error removed (`R/check_bottle_sd.r`). The range is across
+depths, not an interval.
+
+The two are not the same quantity. Paired bottles differ only by what varies
+within one station and depth. The model's bottle noise also has to absorb any
+difference between stations and depths that the field misses. The floor makes
+that likely for hake, so the two problems may be one, but **we have not
+tested this**.
+
+## The predictive checks show a hake mismatch
+
+Observed values against the fit's 90% predictive intervals (same
+`checks_edna.csv` files):
+
+| Check (hake) | `_ctnu`, seed 42 | `_plates` |
+|---|---|---|
+| Ct of detected wells, inside | 1238 of 1314 | 1218 of 1314 |
+| Mean Ct by plate, inside | 21 of 25 | 16 of 25 |
+| qPCR detection rate by depth, inside | 1 of 5 (4 above) | 1 of 5 (4 above) |
+| qPCR detection rate by plate, inside | 10 of 25 (14 above) | 9 of 25 (15 above) |
+| Metabarcoding detection rate by depth, inside | 1 of 5 (4 below) | 1 of 5 (4 below) |
+| Metabarcoding read share by depth, inside | 0 of 5 (5 above) | 0 of 5 (5 above) |
+
+- **Single wells are well described:** 93% of the Ct values are inside for
+  `_plates`.
+- **The qPCR and the metabarcoding pull hake in opposite directions.** More
+  qPCR wells detect hake than the model predicts, and fewer metabarcoding
+  replicates do. For example, at the surface 77% of the wells detected hake,
+  against 70% predicted. Both fits show it, so fixing the curves did not
+  cause it.
+- **Fixing the curves has a cost:** the mean Ct of more plates falls outside
+  the interval.
+
+# Next steps
+
+1. **Refit `_plates` with a larger basis** (`M_MAX`), and see whether hake
+   leaves the floor, whether its bottle noise falls towards the paired-bottle
+   value, and what happens to the detection mismatch.
+2. **Repeat `_plates` with a second seed.**
+3. **Then the joint fit with the same settings**
+   (`jreal_joint_conv_plates`). The last joint fit was flagged at the floor
+   for all three species on both axes.
+4. **Add the qPCR-only bottles**, whose pairs inform the bottle noise
+   directly (ROADMAP_2026-10-21, section 5 item 8).
 
 **Open questions**
-- Is option 1 acceptable as "no more complex than the published forms"?
-  It is published, but for a different combination of terms.
+
+- Why do qPCR and metabarcoding disagree about how often hake is detected?
 - Should hake's bottle noise vary by sampling depth, as in Shelton et al.
-  (2022)?
-- How did the lab call late detections? We decided on 2026-12-02 not to
-  ask for now (`notes/late_ct_detections.md`).
+  (2022)? The paired bottles show no clear trend with depth.
+- Are the late detections real single copies or artefacts
+  (`notes/late_ct_detections.md`)?
 
 # References
 

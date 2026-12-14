@@ -28,7 +28,7 @@ their outputs and notebooks).
 | **Visual** (2-D HSGP + bottom-depth spline, line transects) | `stan/hsgp_visual.stan`; driven by `R/fit_visual.r` | ✅ Validated over 5 replicates (see [Results](#results)) |
 | Joint simulator | `R/functions_joint.R` (`simulate_joint()`) | ✅ One shared field; each half validated with its single-source model |
 | **Joint** eDNA + visual model | `stan/hsgp_joint.stan`; driven by `R/fit_joint.r` | ✅ One shared field; beats the best single source for the cetaceans and recovers their eDNA conversion factors (see [Results](#results)) |
-| Real data | `R/01_load_muri.r`; real fits `R/fit_visual_real.r`, `R/fit_joint_real.r` | Visual-only fits done (35°N, Beaufort ≤ 5). The real eDNA-only and joint fits **did not converge**, even with the Ct SD bounded (max R-hat 2.66 and 1.72 over the hyperparameters, `outputs/joint/real_ctcond/real_runs.csv`): late qPCR detections split the chains (`notes/late_ct_detections.md`). Re-fitting with the Ct mean at the copies given detection (fix A) **did not converge either** (max R-hat 2.32 and 2.16, `outputs/joint/real_ctmean/real_runs.csv`): the hake bottle noise and the low-copy Ct SD still do not mix |
+| Real data | `R/01_load_muri.r`; real fits `R/fit_visual_real.r`, `R/fit_joint_real.r` | Visual-only fits done (35°N, Beaufort ≤ 5). The real eDNA-only and joint fits **did not converge**, even with the Ct SD bounded (max R-hat 2.66 and 1.72 over the hyperparameters, `outputs/joint/real_ctcond/real_runs.csv`): late qPCR detections split the chains (`notes/late_ct_detections.md`). Re-fitting with the Ct mean at the copies given detection (fix A) **did not converge either** (max R-hat 2.32 and 2.16, `outputs/joint/real_ctmean/real_runs.csv`). With Student-t Ct errors, per-plate curves fixed from the standards and lognormal bottle noise, the **eDNA-only chains now agree** (max R-hat 1.007, no divergences, `outputs/joint/real_plates/real_runs.csv`), but the fit still **fails the length-scale floor check** (hake on both axes, humpback on one; `real_floor.csv`), so it is not yet a result. The joint fit has not been run with these settings (`docs/real_edna_convergence.md`) |
 
 ## Study domain
 
@@ -284,10 +284,11 @@ bottom-depth spline, in animals/km². Two observation models share it:
   and the between-bottle and junk noise terms. The metabarcoding assumes
   equal amplification efficiency across species, which holds for MarVer1 and
   these three species (ROADMAP_2026-10-21, section 5). Ported from
-  HSGP4eDNA v1.8–v1.17, each off by default and exact when off: dilution
+  HSGP4eDNA v1.8–v1.18, each off by default and exact when off: dilution
   offsets for both assays and filtered volume per bottle (used whenever the
   eDNA object carries them), per-plate qPCR standard curves estimated from
-  the standards (`qpcr_curve = "estimated"`), a per-species sampling-depth
+  the standards (`qpcr_curve = "estimated"`) or fixed as data from a
+  standards-only fit (`qpcr_curve = "plates"`, v1.18), a per-species sampling-depth
   smooth (`zdepth = "smooth"`), the bounded Ct-noise SD
   (`ct_sd = "conditional"`), the Ct mean of a detected well at the copies
   given detection, λ/(1 − e^−λ), as Shelton et al. (2026) and bbqm
