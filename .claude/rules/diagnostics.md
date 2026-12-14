@@ -8,11 +8,21 @@ terms".
 - any divergent transitions;
 - max R-hat > 1.01 on the reported parameters;
 - bulk or tail ESS below about 400;
-- E-BFMI warnings (below 0.3 in any chain);
-- length-scale floor flags (`floor_check()`).
+- E-BFMI warnings (below 0.3 in any chain).
 
 Max-treedepth hits are not a failure on their own, but report how many there
 were.
+
+**Length-scale floor flags (`floor_check()`) are not a failure either.** On
+the real fits they are expected, and mark the resolution limit of the
+800-function basis (decided 2026-10-22; ROADMAP_2026-10-21, section 6). Always
+report which species and axes are flagged, and for a flagged species:
+- say that its map is resolved only to about the floor (40 km east-west ×
+  70 km north-south on the real fits), so finer hot spots are smoothed;
+- don't report its length-scales or GP marginal SD as properties of the
+  species;
+- don't present the basis as adequate: keeping 800 is a computational
+  compromise.
 
 **Scope.**
 - These thresholds are for results: README tables, the explainer, notes and

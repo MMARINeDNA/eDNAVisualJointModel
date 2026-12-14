@@ -10,10 +10,11 @@ number-sections: true
 > All results are on **real data**: the 2019 hake qPCR and the MarVer1
 > metabarcoding of the MURI bottles, restricted to the 35°N study domain.
 > The one exception is the recovery test in Section 6.1, which is simulated.
-> **No real eDNA-only or joint fit passes all our checks yet**, so their
-> parameter values are not results. They are quoted only to show *how* the
-> fits fail. The latest eDNA-only fit comes close: its chains agree, and it
-> fails only the length-scale check, mainly for hake (Sections 6 and 7).
+> **The latest eDNA-only fit (`_plates`) passes our convergence checks;** no
+> other real eDNA-only or joint fit does, and their parameter values are
+> quoted only to show *how* they fail. `_plates` still mispredicts how often
+> hake is detected, and has run with one seed, so its hake estimates should
+> not be interpreted yet (Section 7).
 
 # The problem in one paragraph
 
@@ -30,9 +31,10 @@ at all. The chains each settled on a different split of the same scatter
 between those two terms and stayed there.
 
 **Since then** (Section 6), heavier-tailed Ct errors and standard curves
-fixed from the standards alone have made the chains agree. Two main problems
-remain (Section 7): the fit wants hake length-scales shorter than our basis
-can represent, and it mispredicts how often hake is detected.
+fixed from the standards alone have made the chains agree, and the latest fit
+converges. Its main open problem is that it mispredicts how often hake is
+detected. Its hake map is also limited by the resolution of our basis
+(Section 7).
 
 # The eDNA observation model, briefly
 
@@ -280,7 +282,11 @@ Each column comes from `checks_<mode>.csv` in the fit's folder under
 | Min E-BFMI | 0.41 | 0.54 | 0.51 | 0.50 | 0.80 |
 | Length-scale floor flags (of 6) | 5 | 4 | 4 | 6 | **3** |
 | Run time (hours) | 23 | 40 | 23 | 38 | 70 |
-| **Verdict** | fails: R-hat, ESS, divergence, floor | fails: R-hat, ESS, floor | fails: R-hat, ESS, floor | fails: R-hat, ESS, floor | **fails: floor only** |
+| **Convergence** | fails: R-hat, ESS, divergence | fails: R-hat, ESS | fails: R-hat, ESS | fails: R-hat, ESS | **passes** |
+
+A floor flag means that a length-scale sits at the shortest the basis can
+represent. We read it as a limit on the map's resolution, not as a failure to
+converge (decided 2026-10-22; ROADMAP_2026-10-21, section 6).
 
 None of the fits hit the maximum treedepth. The run times are from shared
 servers (`_plates` on stats2, the others on stats3), so they don't compare
@@ -325,20 +331,26 @@ max R-hat 1.018 for the normal fit
 "Covered" means that the truth lies inside the fit's interval. The wrong Ct
 noise distorted the noise terms, but not the hake field.
 
-# What is still wrong
+# What is still open
 
-The `_plates` fit is **not yet a result**. Its numbers below describe the
-problems that remain.
+The `_plates` fit converged, but that doesn't make it a good description of
+the data. Its numbers below describe the questions that remain.
 
 ## The hake field is at the basis floor
 
 The basis can't represent length-scales shorter than about 40 km on axis 1
 and 70 km on axis 2. Hake's posterior medians are 32 and 46 km, with 98% and
 100% of the posterior near or below the floor
-(`outputs/joint/real_plates/real_floor.csv`). The fitted hake map may
-therefore be smoother than the data support. Humpback on axis 1 is also
+(`outputs/joint/real_plates/real_floor.csv`). So the hake map is resolved only
+to about 40 × 70 km, finer hot spots are smoothed, and hake's length-scales
+and field SD describe the basis rather than the species. Humpback on axis 1 is also
 flagged, just over the threshold. Every real eDNA fit so far has hake flagged
 on both axes.
+
+In the real *visual* fits, doubling the basis moved the length-scales down
+with the floor but left density unchanged
+(`notes/real_visual_fits_2026-10-22.md`). We have not tested whether hake's
+eDNA estimates are as stable.
 
 ## Bottle noise is larger than paired bottles suggest
 
@@ -361,7 +373,7 @@ depths, not an interval.
 The two are not the same quantity. Paired bottles differ only by what varies
 within one station and depth. The model's bottle noise also has to absorb any
 difference between stations and depths that the field misses. The floor makes
-that likely for hake, so the two problems may be one, but **we have not
+that likely for hake, so the two may be linked, but **we have not
 tested this**.
 
 ## The predictive checks show a hake mismatch
@@ -390,15 +402,20 @@ Observed values against the fit's 90% predictive intervals (same
 
 # Next steps
 
-1. **Refit `_plates` with a larger basis** (`M_MAX`), and see whether hake
-   leaves the floor, whether its bottle noise falls towards the paired-bottle
-   value, and what happens to the detection mismatch.
+1. **Look into the hake mismatch,** starting with the metabarcoding read
+   share. The fit uses Shelton et al. (2026)'s Model B. On a simulation with
+   diluted samples it also under-predicted hake's share at every depth
+   (ROADMAP_2026-10-21, section 8 item 2). Compare it with bbqm's form on the
+   existing draws first, then refit if that looks promising.
 2. **Repeat `_plates` with a second seed.**
 3. **Then the joint fit with the same settings**
    (`jreal_joint_conv_plates`). The last joint fit was flagged at the floor
    for all three species on both axes.
 4. **Add the qPCR-only bottles**, whose pairs inform the bottle noise
    directly (ROADMAP_2026-10-21, section 5 item 8).
+5. **A larger basis** (`M_MAX`) as a sensitivity check: does hake's bottle
+   noise fall towards the paired-bottle value, and does the detection
+   mismatch change?
 
 **Open questions**
 

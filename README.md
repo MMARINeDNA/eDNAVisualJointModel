@@ -28,7 +28,7 @@ their outputs and notebooks).
 | **Visual** (2-D HSGP + bottom-depth spline, line transects) | `stan/hsgp_visual.stan`; driven by `R/fit_visual.r` | ✅ Validated over 5 replicates (see [Results](#results)) |
 | Joint simulator | `R/functions_joint.R` (`simulate_joint()`) | ✅ One shared field; each half validated with its single-source model |
 | **Joint** eDNA + visual model | `stan/hsgp_joint.stan`; driven by `R/fit_joint.r` | ✅ One shared field; beats the best single source for the cetaceans and recovers their eDNA conversion factors (see [Results](#results)) |
-| Real data | `R/01_load_muri.r`; real fits `R/fit_visual_real.r`, `R/fit_joint_real.r` | Visual-only fits done (35°N, Beaufort ≤ 5). The real eDNA-only and joint fits **did not converge**, even with the Ct SD bounded (max R-hat 2.66 and 1.72 over the hyperparameters, `outputs/joint/real_ctcond/real_runs.csv`): late qPCR detections split the chains (`notes/late_ct_detections.md`). Re-fitting with the Ct mean at the copies given detection (fix A) **did not converge either** (max R-hat 2.32 and 2.16, `outputs/joint/real_ctmean/real_runs.csv`). With Student-t Ct errors, per-plate curves fixed from the standards and lognormal bottle noise, the **eDNA-only chains now agree** (max R-hat 1.007, no divergences, `outputs/joint/real_plates/real_runs.csv`), but the fit still **fails the length-scale floor check** (hake on both axes, humpback on one; `real_floor.csv`), so it is not yet a result. The joint fit has not been run with these settings (`docs/real_edna_convergence.md`) |
+| Real data | `R/01_load_muri.r`; real fits `R/fit_visual_real.r`, `R/fit_joint_real.r` | Visual-only fits done (35°N, Beaufort ≤ 5). The real eDNA-only and joint fits **did not converge**, even with the Ct SD bounded (max R-hat 2.66 and 1.72 over the hyperparameters, `outputs/joint/real_ctcond/real_runs.csv`): late qPCR detections split the chains (`notes/late_ct_detections.md`). Re-fitting with the Ct mean at the copies given detection (fix A) **did not converge either** (max R-hat 2.32 and 2.16, `outputs/joint/real_ctmean/real_runs.csv`). With Student-t Ct errors, per-plate curves fixed from the standards and lognormal bottle noise, the **eDNA-only chains now agree** (max R-hat 1.007, no divergences, `outputs/joint/real_plates/real_runs.csv`) and the fit passes the convergence checks. Hake is at the length-scale floor on both axes and humpback on one (`real_floor.csv`), so their maps are limited by the basis. The fit also mispredicts how often hake is detected, so its hake estimates should not be interpreted yet. The joint fit has not been run with these settings (`docs/real_edna_convergence.md`) |
 
 ## Study domain
 
@@ -492,8 +492,11 @@ domain extent and the basis budget. Observed outcomes never enter
   sat near the old bound).
 - **Floor check:** `floor_check()` flags a fit whose length-scale posterior
   piles up against ℓ_min. This uses no truth, so it works on real data. A flag
-  means the budget may be limiting the fit: refit with a larger `M_max` and
-  see whether the length-scale moves.
+  means the budget may be limiting the fit: refitting with a larger `M_max`
+  shows whether the length-scale moves. On the real fits the flag is expected
+  at the 800 budget. It is reported as a resolution limit of the basis (about
+  40 km east-west × 70 km north-south), not as a failed fit
+  (ROADMAP_2026-10-21, section 6).
 
 ## Layout
 

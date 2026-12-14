@@ -196,6 +196,5 @@ With Student-t Ct errors (3 degrees of freedom), the chains no longer split:
 max R-hat 1.026 over the hyperparameters in the real eDNA-only fit
 (`outputs/joint/real_ctnu/real_runs.csv`), and 1.007 with the standard curves
 also fixed from the standards and lognormal bottle noise
-(`outputs/joint/real_plates/real_runs.csv`). Neither fit passes every check:
-the first fails on R-hat, ESS and the length-scale floor, the second on the
-floor only. See `docs/real_edna_convergence.md`, Sections 6 and 7.
+(`outputs/joint/real_plates/real_runs.csv`). The first fit still fails on
+R-hat and ESS; the second passes the convergence checks. See `docs/real_edna_convergence.md`, Sections 6 and 7.
