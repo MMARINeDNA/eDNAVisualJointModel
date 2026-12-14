@@ -22,7 +22,10 @@
 #   MODES=edna Rscript R/fit_joint_real.r
 # Env: MODES (default "edna,visual,joint_conv"), QPCR_CURVE ("estimated" or
 #      "fixed"), ZDEPTH ("smooth" or "none"), CT_SD ("expected" or
-#      "conditional"), JUNK_NOISE_DIST (2 non-centred, 1 centred), CONV_FREE
+#      "conditional"), CT_MEAN ("expected" or "conditional": the Ct mean at
+#      the copies given detection, HSGP4eDNA v1.16), MB_PI
+#      ("SheltonEtAl2026_ModelB" or "KachelEtAl_bbqm"), JUNK_NOISE_DIST (2
+#      non-centred, 1 centred), CONV_FREE
 #      (default "humpback,pwsd"), M_MAX (basis budget; 800), CHAINS, WARMUP,
 #      SAMPLE (4 x 1000/1000), ADAPT_DELTA (0.9), TREEDEPTH (12), REFRESH
 #      (100), OUT (outputs/joint/real), CSV_DIR (keep the CmdStan chain CSVs
@@ -43,7 +46,8 @@ env_int <- function(k, d) as.integer(Sys.getenv(k, d))
 MODES <- strsplit(Sys.getenv("MODES", "edna,visual,joint_conv"), ",")[[1]]
 CONV_FREE <- strsplit(Sys.getenv("CONV_FREE", "humpback,pwsd"), ",")[[1]]
 OPTS <- list(qpcr_curve = Sys.getenv("QPCR_CURVE", "estimated"), zdepth = Sys.getenv("ZDEPTH", "smooth"),
-             ct_sd = Sys.getenv("CT_SD", "expected"), junk_noise_dist = env_int("JUNK_NOISE_DIST", "2"),
+             ct_sd = Sys.getenv("CT_SD", "expected"), ct_mean = Sys.getenv("CT_MEAN", "expected"),
+             mb_pi = Sys.getenv("MB_PI", "SheltonEtAl2026_ModelB"), junk_noise_dist = env_int("JUNK_NOISE_DIST", "2"),
              M_max = env_int("M_MAX", as.character(GP_BASIS_BUDGET)))
 OUT <- Sys.getenv("OUT", "outputs/joint/real")
 dir.create(OUT, showWarnings = FALSE, recursive = TRUE)
@@ -139,5 +143,5 @@ for (m in names(res)) {
   if (!is.null(r$ppc$edna))
     ggsave(file.path(OUT, sprintf("ppc_edna_%s.png", m)),
            plot_ppc_edna(r, sprintf("Real data, posterior predictive checks, eDNA: %s fit", MODE_LABEL[[m]])),
-           width = 10, height = 6.5, dpi = 150, bg = "white")
+           width = 10, height = ppc_edna_height(r), dpi = 150, bg = "white")
 }

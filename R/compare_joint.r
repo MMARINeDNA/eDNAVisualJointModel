@@ -203,7 +203,7 @@ for (m in names(res)) {
   if (!is.null(r$ppc$edna))
     ggsave(file.path(OUT, sprintf("ppc_edna_%s.png", m)),
            plot_ppc_edna(r, sprintf("Posterior predictive checks, eDNA data: %s fit (seed %d%s)", MODE_LABEL[[m]], SEED, sea_lab)),
-           width = 10, height = 6.5, dpi = 150, bg = "white")
+           width = 10, height = ppc_edna_height(r), dpi = 150, bg = "white")
 }
 if (file.exists(file.path(OUT, "fit_prior.rds"))) {
   rp <- readRDS(file.path(OUT, "fit_prior.rds"))

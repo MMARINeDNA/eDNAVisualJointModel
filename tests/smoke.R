@@ -271,13 +271,19 @@ if (!is.null(jt)) {
 # Case 5: joint model with the Beaufort sea-state covariate (humpback only, to
 # keep it quick: PWSD's group-size support makes each sea-state level costly),
 # on the same small simulation with segment sea state.
+# 500 + 500 draws (not 250 + 250): HSGP4eDNA v1.14 draws the simulated fields
+# with a Cholesky factor, so seed 2 gives a different dataset from v1.14 on.
+# On it, 2 x 250 gave max R-hat 1.10 (seed 42) and 1.25-2.28 (seed 43, low
+# E-BFMI); 2 x 500 gave 1.05 (seed 42). The same model on the pre-v1.14 field
+# draw (FIELD_DRAW=eigen) mixes as before at 2 x 250 (1.04-1.05), so this is
+# the dataset, not the model. The case stays fragile at this size.
 # -----------------------------------------------------------------------------
 cat("=== [joint_bft] hsgp_joint with sea state ===\n")
 jb <- NULL
 mins <- timed(jb <- tryCatch({
   jsb <- simulate_joint(seed = 2L, n_stations = 120L, n_transects = 12L, gp_params = gp_smoke,
                         sea_state = TRUE)
-  fit_joint(jsb, "joint", chains = 2L, warmup = 250L, sample = 250L, M_max = 64L,
+  fit_joint(jsb, "joint", chains = 2L, warmup = 500L, sample = 500L, M_max = 64L,
             bft_species = "humpback", adapt_delta = 0.9)
 }, error = function(e) { message("  ERROR: ", conditionMessage(e)); NULL }))
 cat(sprintf("  %.1f min\n", mins))

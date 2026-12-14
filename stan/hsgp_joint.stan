@@ -19,8 +19,11 @@
 //      (qpcr_curve_model = 0) or, per plate, estimated jointly from the
 //      standards and the field wells (qpcr_curve_model = 1).
 //   With no dilutions, every bottle at log_vol_filtered, the fixed curve,
-//   ct_sd_cond = 0 and K_zdepth = 0 this is the eDNA model of HSGP4eDNA v1.5
-//   exactly (tests/joint_exactness.R).
+//   ct_sd_cond = ct_mean_cond = 0, K_zdepth = 0 and mb_pi_form = 1 this is
+//   the eDNA model of HSGP4eDNA v1.5 exactly (tests/joint_exactness.R).
+//   Every species' metabarcoding amplification weight is 1 (MarVer1
+//   amplifies the three species equally; HSGP4eDNA v1.13's weights are not
+//   used).
 //
 // Visual (the L line-transect species, lt_species_idx maps them into 1..S;
 // the hsgp_visual.stan observation model):
@@ -145,6 +148,15 @@ data {
   // Ct-noise SD at very low copies (HSGP4eDNA v1.12): 0 = at the expected
   // copies; 1 = at the expected copies given detection, bounded by one copy
   int<lower=0, upper=1> ct_sd_cond;
+  // Ct mean of a detected well (HSGP4eDNA v1.16): 0 = at the expected copies
+  // (the qPCR vignette); 1 = at the expected copies given detection,
+  // lam / (1 - exp(-lam)), as Shelton et al. (2026) and bbqm
+  int<lower=0, upper=1> ct_mean_cond;
+  // Metabarcoding expected read share (HSGP4eDNA v1.15): 1 =
+  // SheltonEtAl2026_ModelB, every category at its copies given presence (the
+  // model up to here); 2 = KachelEtAl_bbqm, the other categories at their
+  // mean copies (edna_mb_log_pi_amp())
+  int<lower=1, upper=2> mb_pi_form;
 
   // Sampling depth as a per-species smooth on the eDNA copies (HSGP4eDNA
   // v1.10; K_zdepth = 0: none)
@@ -443,21 +455,23 @@ model {
       target += sum(edna_qpcr_loglik_offset(qpcr_sample_idx, qpcr_detect, qpcr_ct,
                                             log_lambda_edna[, 1], qpcr_log_offset,
                                             alpha_ct, beta_ct, kappa,
-                                            gamma0_ct, gamma1_ct, sigma0_ct, ct_sd_cond));
+                                            gamma0_ct, gamma1_ct, sigma0_ct, ct_sd_cond, ct_mean_cond));
     } else {
       // field wells and standards, through the same per-plate curves
       real kappa_q = inv_logit(logit_kappa_est[1]);
       target += sum(edna_qpcr_plate_loglik(qpcr_detect, qpcr_ct,
                       log_lambda_edna[qpcr_sample_idx, 1] + qpcr_log_offset, qpcr_plate_idx,
                       alpha_ct_plate, beta_ct_plate, kappa_q,
-                      gamma0_ct_est[1], gamma1_ct_est[1], sigma0_ct_est[1], ct_sd_cond));
+                      gamma0_ct_est[1], gamma1_ct_est[1], sigma0_ct_est[1], ct_sd_cond, ct_mean_cond));
       target += sum(edna_qpcr_plate_loglik(std_detect, std_ct, std_log_copies, std_plate_idx,
                       alpha_ct_plate, beta_ct_plate, kappa_q,
-                      gamma0_ct_est[1], gamma1_ct_est[1], sigma0_ct_est[1], ct_sd_cond));
+                      gamma0_ct_est[1], gamma1_ct_est[1], sigma0_ct_est[1], ct_sd_cond, ct_mean_cond));
     }
-    target += sum(edna_mb_loglik_offset(mb_sample_idx, mb_reads, mb_total,
-                                        log_lambda_edna, mb_log_offset,
-                                        beta0_phi, gamma0_phi, gamma1_phi));
+    // equal amplification weights (log 0); mb_pi_form = 1 with them is
+    // edna_mb_loglik_offset() exactly
+    target += sum(edna_mb_loglik_amp(mb_sample_idx, mb_reads, mb_total,
+                                     log_lambda_edna, mb_log_offset, rep_vector(0, S + 1),
+                                     beta0_phi, gamma0_phi, gamma1_phi, mb_pi_form));
   }
 
   // ---- Visual likelihood ----

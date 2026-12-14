@@ -184,6 +184,16 @@ joint_field_agreement <- function(sim, max_km = 10) {
 #                         least four distinct sampling depths)
 #   ct_sd                 "expected" or "conditional" (the Ct-noise SD bounded
 #                         at low copies; HSGP4eDNA v1.12)
+#   ct_mean               "expected" (the qPCR vignette) or "conditional" (a
+#                         detected well's Ct mean at the copies given
+#                         detection, lam / (1 - exp(-lam)), as Shelton et al.
+#                         (2026) and bbqm; HSGP4eDNA v1.16)
+#   mb_pi                 metabarcoding expected read share (HSGP4eDNA v1.15):
+#                         "SheltonEtAl2026_ModelB" (every category at its
+#                         copies given presence; the model before this option)
+#                         or "KachelEtAl_bbqm" (the other categories at their
+#                         mean copies; HSGP4eDNA's default from v1.15). Every
+#                         amplification weight is 1 (MarVer1)
 #   junk_noise_dist       1 = centred gamma (HSGP4eDNA's default), 2 =
 #                         non-centred lognormal; NULL keeps the default. The
 #                         centred form mixes badly when the junk spread is near
@@ -195,7 +205,7 @@ joint_field_agreement <- function(sim, max_km = 10) {
 #   observed$mb_log_dilution, design$samples$vol_filtered); without them
 #   every offset is 0 and every bottle at meta$vol_filtered.
 #   These options are set here, not from HSGP4eDNA's QPCR_CURVE / ZDEPTH /
-#   CT_SD / MB_PHI environment variables, so a joint fit's model does not
+#   CT_SD / CT_MEAN / MB_PI / MB_PHI environment variables, so a joint fit's model does not
 #   change with the environment.
 #   nb_species            line-transect species with negative-binomial segment
 #                         counts. Default: each species' `use_nb` setting in
@@ -231,11 +241,14 @@ format_stan_data_joint <- function(sim, use_edna = 1L, use_visual = 1L,
                                    qpcr_curve = c("fixed", "estimated"),
                                    zdepth = c("none", "smooth"),
                                    ct_sd = c("expected", "conditional"),
+                                   ct_mean = c("expected", "conditional"),
+                                   mb_pi = c("SheltonEtAl2026_ModelB", "KachelEtAl_bbqm"),
                                    junk_noise_dist = NULL,
                                    pred = NULL, use_ppc = 1L,
                                    HSGP_M = NULL, HSGP_C = c(1.5, 1.5),
                                    M_max = GP_BASIS_BUDGET) {
   qpcr_curve <- match.arg(qpcr_curve); zdepth <- match.arg(zdepth); ct_sd <- match.arg(ct_sd)
+  ct_mean <- match.arg(ct_mean); mb_pi <- match.arg(mb_pi)
   dom    <- sim$meta$domain
   lt     <- sim$meta$lt_species
   sp_all <- names(sim$edna$meta$sp_names)            # hake, humpback, pwsd
@@ -248,6 +261,8 @@ format_stan_data_joint <- function(sim, use_edna = 1L, use_visual = 1L,
   ed  <- format_stan_data_gp2d_bathysp(sim$edna, prediction_n = 2L, mb_phi = "empirical",
                                        qpcr_curve = qpcr_curve, zdepth = zdepth)$stan_data
   ed$ct_sd_cond <- as.integer(ct_sd == "conditional")
+  ed$ct_mean_cond <- as.integer(ct_mean == "conditional")
+  ed$mb_pi_form <- if (mb_pi == "SheltonEtAl2026_ModelB") 1L else 2L
   if (!is.null(junk_noise_dist)) {
     stopifnot(junk_noise_dist %in% 1:2)
     ed$junk_noise_dist <- as.integer(junk_noise_dist)
@@ -349,6 +364,8 @@ format_stan_data_joint <- function(sim, use_edna = 1L, use_visual = 1L,
     prior_gamma0_ct = ed$prior_gamma0_ct, prior_gamma1_ct = ed$prior_gamma1_ct,
     prior_sigma0_ct_sig = ed$prior_sigma0_ct_sig, prior_logit_kappa = ed$prior_logit_kappa,
     ct_sd_cond = ed$ct_sd_cond,
+    # Ct mean at the copies given detection (v1.16), metabarcoding read share (v1.15)
+    ct_mean_cond = ed$ct_mean_cond, mb_pi_form = ed$mb_pi_form,
     # sampling-depth smooth (v1.10; the formatter zeroes log_zsample_effect then)
     K_zdepth = ed$K_zdepth, B_zdepth = ed$B_zdepth, prior_beta_zdepth_sig = ed$prior_beta_zdepth_sig,
     # noise terms only when the eDNA data are used (else they would be

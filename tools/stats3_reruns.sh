@@ -92,10 +92,16 @@ job() {
     # ---- stage 6: the joint model on the real data (4 cores each)
     #      jreal_<mode>_ctcond: the Ct SD bounded at low copies (CT_SD=conditional),
     #      into outputs/joint/real_ctcond, keeping the chain CSVs there
+    #      jreal_<mode>_ctmean: also the Ct mean at the copies given detection
+    #      (CT_MEAN=conditional, HSGP4eDNA v1.16; notes/late_ct_detections.md),
+    #      into outputs/joint/real_ctmean, keeping the chain CSVs there
     jreal_*)
-      [[ $1 =~ ^jreal_(edna|visual|joint|joint_conv)(_ctcond)?$ ]] ||
-        { echo "bad job name $1 (jreal_<edna|visual|joint|joint_conv>[_ctcond])"; exit 2; }
-      if [ -n "${BASH_REMATCH[2]}" ]; then
+      [[ $1 =~ ^jreal_(edna|visual|joint|joint_conv)(_ctcond|_ctmean)?$ ]] ||
+        { echo "bad job name $1 (jreal_<edna|visual|joint|joint_conv>[_ctcond|_ctmean])"; exit 2; }
+      if [ "${BASH_REMATCH[2]}" = _ctmean ]; then
+        MODES=${BASH_REMATCH[1]} CT_SD=conditional CT_MEAN=conditional OUT=outputs/joint/real_ctmean \
+          CSV_DIR=outputs/joint/real_ctmean/csv_${BASH_REMATCH[1]} Rscript R/fit_joint_real.r
+      elif [ -n "${BASH_REMATCH[2]}" ]; then
         MODES=${BASH_REMATCH[1]} CT_SD=conditional OUT=outputs/joint/real_ctcond \
           CSV_DIR=outputs/joint/real_ctcond/csv_${BASH_REMATCH[1]} Rscript R/fit_joint_real.r
       else
