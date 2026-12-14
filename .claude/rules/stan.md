@@ -32,7 +32,9 @@ paths:
     `hsgp_basis_rule()` (Riutort-Mayol et al.) in
     `external/HSGP4eDNA/R/functions.R`, with the 800-function budget.
   - Check every fit with `floor_check()`. A flag means the basis may be
-    limiting the fit: refit with a larger `M_max` (README, "GP priors").
+    limiting the fit. On the real fits it is expected and reported, not a
+    failure (`.claude/rules/diagnostics.md`). Refit with a larger `M_max`
+    when an output needs finer resolution or may be sensitive to the basis.
 - **Keep sampling unchanged where possible.** Summaries that need no
   randomness, such as maps and predictive densities, go in generated
   quantities.

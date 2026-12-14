@@ -12,9 +12,9 @@ number-sections: true
 > summarises results recorded in the repository by the Phase 5 work; I did not
 > re-run them for this document** (Section 5.2.2 adds the current set-up). The
 > joint model's real-data fits: visual-only done; the first eDNA-only and
-> joint fits did not converge (Section 3.3.1). The latest eDNA-only fit's
-> chains agree, but it fails the length-scale floor check (`docs/real_edna_convergence.md`,
-> 2026-12-14). Items that need your input are marked **[REVIEW]**, and the
+> joint fits did not converge (Section 3.3.1). The latest eDNA-only fit
+> converged, but it mispredicts how often hake is detected
+> (`docs/real_edna_convergence.md`, 2026-12-14). Items that need your input are marked **[REVIEW]**, and the
 > open questions are collected in Section 6.
 
 > **Out of date: set-up changed on 2026-10-12** (HSGP4eDNA v1.4,
@@ -573,8 +573,8 @@ the sampling-depth smooth and non-centred junk noise (4 chains of 1000 +
 Every badly mixed parameter belongs to hake's qPCR side: the Ct noise, the
 bottle noise, hake's depth smooth and a hake bathymetry term. The cetaceans'
 fields, all visual parameters and the conversion factors mixed well (R-hat
-1.00–1.02). Until a re-fit passes every check (`docs/real_edna_convergence.md`), none of these fits' hake estimates
-should be read; the cetacean numbers are provisional.
+1.00–1.02). None of these fits' hake estimates should be read (a later fit has
+converged: `docs/real_edna_convergence.md`); the cetacean numbers are provisional.
 
 **The likely cause: Ct noise at very low copies.** A detected well's Ct is
 normal with mean $\alpha_p - \beta_p \log\lambda$ ($\lambda$ the expected
@@ -1436,9 +1436,9 @@ every mode of a seed on stats3.
 
 > **[REVIEW] What is not yet shown here.**
 > (1) Prior and posterior predictive checks for the joint model, in the style of
-> Sections 3 and 4: not produced. (2) The real eDNA and joint fits: no fit
-> passes every check yet. The first ones did not converge (Section 3.3.1), and
-> the later ones are in `docs/real_edna_convergence.md`. The visual-only fit is in
+> Sections 3 and 4: not produced. (2) The real eDNA and joint fits. The
+> first ones did not converge (Section 3.3.1). A later eDNA-only fit has, and
+> is in `docs/real_edna_convergence.md`; no joint fit has yet. The visual-only fit is in
 > Section 4.5.2.
 
 ## What the real-data objects provide
@@ -1532,9 +1532,9 @@ ROADMAP_2026-10-21 (sections 5b and 6).
 ## What is running
 
 Nothing at the moment (2026-12-14). The real eDNA-only re-fits have finished:
-the latest one's chains agree, but hake's length-scales are at the basis floor
-(`docs/real_edna_convergence.md`). Next are a re-fit with a larger basis, then the real
-joint fit. Seeds 2–5 of the simulation are still to run.
+the latest one converged, but mispredicts how often hake is detected
+(`docs/real_edna_convergence.md`). Next are that mismatch, a second seed, and
+then the real joint fit. Seeds 2–5 of the simulation are still to run.
 
 # To do
 
@@ -1542,8 +1542,9 @@ Drawn from ROADMAP_2026-10-21 (item numbers in brackets), roughly in order.
 
 **Now**
 
-1. Refit the real eDNA-only model with a larger basis, then fit the real joint
-   model with the same settings, and write them up (§5.7; `docs/real_edna_convergence.md`).
+1. Find why the real eDNA-only fit mispredicts hake detections, repeat it with
+   a second seed, then fit the real joint model with the same settings, and
+   write them up (§5.7; `docs/real_edna_convergence.md`).
 2. Simulation replicates, seeds 2–5 with sea state, plus the
    without-Beaufort contrast for seeds 1–2; a summary table across seeds
    (§3.2).
