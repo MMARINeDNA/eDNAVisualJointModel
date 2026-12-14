@@ -400,16 +400,50 @@ Observed values against the fit's 90% predictive intervals (same
 - **Fixing the curves has a cost:** the mean Ct of more plates falls outside
   the interval.
 
+## The read-share form explains part of it
+
+We checked two possible causes on the `_plates` draws, without refitting
+(real data, 35°N; `R/check_hake_mismatch.r`). The copies come from the fit.
+The overdispersion and the level of the junk category were re-tuned to the
+metabarcoding data for each of 50 draws, once with Model B's expected read
+share and once with bbqm's. "Offset" also lets the metabarcoding see a
+different number of hake copies than the qPCR does, by one constant factor.
+
+| Read share | Log-likelihood gain over Model B (90% of draws) | Hake detection, depths inside | Hake read share, depths inside |
+|---|---|---|---|
+| Model B | 0 | 1 of 5 | 0 of 5 |
+| bbqm | 290 (263 to 312) | 1 of 5 | 3 of 5 |
+| Model B, with offset | 26 (11 to 40) | 0 of 5 | 0 of 5 |
+| bbqm, with offset | 346 (315 to 373) | 3 of 5 | 3 of 5 |
+
+(`outputs/joint/real_plates/hake_mismatch_fits.csv` and
+`hake_mismatch_ppc.csv`.)
+
+- **bbqm's form describes the metabarcoding reads much better,** with the
+  same number of parameters. Most of the gain is in the junk category (215);
+  hake's part is 64. The copies came from a fit that assumed Model B, which
+  should favour Model B. With hake's copies taken from each bottle's own qPCR
+  wells instead, bbqm is still ahead, by 155.
+- **It partly corrects hake's read shares, but not its detections.** The share
+  is still under-predicted at the surface and at 50 m, and with bbqm's form
+  alone, too few metabarcoding replicates still detect hake at 4 of 5 depths.
+- **Under bbqm's form, the offset is about 0.6:** the metabarcoding behaves
+  as if it saw 0.63 times (0.58 to 0.69) the hake copies that the fit implies.
+- **The detection gap does not depend on the field or the read share.** In
+  bottles where the qPCR wells alone put 3 to 10 hake copies in the
+  metabarcoding aliquot, 98% of the replicates should hold hake and 82%
+  detected it (244 replicates, 91 bottles; `hake_mismatch_presence.csv`).
+
+This compares forms with the copies held fixed. It is a reason to refit, not
+a result about hake. Why metabarcoding misses some hake is still open.
+
 # Next steps
 
-1. **Look into the hake mismatch,** starting with the metabarcoding read
-   share. The fit uses Shelton et al. (2026)'s Model B. On a simulation with
-   diluted samples it also under-predicted hake's share at every depth
-   (ROADMAP_2026-10-21, section 8 item 2). Compare it with bbqm's form on the
-   existing draws first, then refit if that looks promising.
-2. **Repeat `_plates` with a second seed.**
+1. **Refit `_plates` with bbqm's read share** (`jreal_edna_plates_bbqm`), and
+   see whether the hake mismatch shrinks when the copies can move too.
+2. **Repeat the preferred of the two fits with a second seed.**
 3. **Then the joint fit with the same settings**
-   (`jreal_joint_conv_plates`). The last joint fit was flagged at the floor
+   (`jreal_joint_conv_plates`, or `_plates_bbqm`). The last joint fit was flagged at the floor
    for all three species on both axes.
 4. **Add the qPCR-only bottles**, whose pairs inform the bottle noise
    directly (ROADMAP_2026-10-21, section 5 item 8).
