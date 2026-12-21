@@ -214,7 +214,22 @@ joint_field_agreement <- function(sim, max_km = 10) {
 #                         copies given presence; the model before this option)
 #                         or "KachelEtAl_bbqm" (the other categories at their
 #                         mean copies; HSGP4eDNA's default from v1.15). Every
-#                         amplification weight is 1 (MarVer1)
+#                         amplification weight is 1 (MarVer1). Empirical
+#                         phi only
+#   mb_phi                metabarcoding overdispersion: "empirical" (the
+#                         fitted curve in beta0_phi, gamma0_phi, gamma1_phi;
+#                         the model before this option) or "mechanistic"
+#                         (derived from the aliquot copies, from Kachel's bbqm;
+#                         HSGP4eDNA v1.7 and v1.19), with:
+#     mb_nb               aliquot copies "poisson", "estimated" (negative
+#                         binomial, alpha_cv = 1 / sqrt(kappa) a parameter
+#                         with a half-normal(0, mb_alpha_cv_prior) prior, as
+#                         bbqm) or "fixed" (at mb_alpha_cv)
+#     mb_beta0            "zero" (no offset on log phi, bbqm's form) or "free"
+#                         (beta0_phi ~ normal(0, 1) as a global offset)
+#     mb_junk_amp_free    TRUE: the junk's log amplification weight is a
+#                         parameter ~ normal(0, 1) (HSGP4eDNA's default);
+#                         FALSE: 0, as every species'
 #   edna_data             "all" (qPCR and metabarcoding) or "mb" (the field
 #                         qPCR wells dropped, metabarcoding only; the qPCR
 #                         standards are kept, so the curves are still
@@ -230,7 +245,7 @@ joint_field_agreement <- function(sim, max_km = 10) {
 #   observed$mb_log_dilution, design$samples$vol_filtered); without them
 #   every offset is 0 and every bottle at meta$vol_filtered.
 #   These options are set here, not from HSGP4eDNA's QPCR_CURVE / ZDEPTH /
-#   CT_SD / CT_MEAN / CT_NU / MB_PI / MB_PHI environment variables, so a joint fit's model does not
+#   CT_SD / CT_MEAN / CT_NU / MB_PI / MB_PHI / MB_NB / MB_BETA0 environment variables, so a joint fit's model does not
 #   change with the environment.
 #   nb_species            line-transect species with negative-binomial segment
 #                         counts. Default: each species' `use_nb` setting in
@@ -273,6 +288,10 @@ format_stan_data_joint <- function(sim, use_edna = 1L, use_visual = 1L,
                                    ct_mean = c("expected", "conditional"),
                                    ct_nu = 0,
                                    mb_pi = c("SheltonEtAl2026_ModelB", "KachelEtAl_bbqm"),
+                                   mb_phi = c("empirical", "mechanistic"),
+                                   mb_nb = c("estimated", "poisson", "fixed"),
+                                   mb_alpha_cv = 0, mb_alpha_cv_prior = 0.1,
+                                   mb_beta0 = c("zero", "free"), mb_junk_amp_free = TRUE,
                                    edna_data = c("all", "mb"),
                                    junk_noise_dist = NULL,
                                    bottle_noise_dist = NULL, bottle_theta = NULL,
@@ -281,6 +300,9 @@ format_stan_data_joint <- function(sim, use_edna = 1L, use_visual = 1L,
                                    M_max = GP_BASIS_BUDGET) {
   qpcr_curve <- match.arg(qpcr_curve); zdepth <- match.arg(zdepth); ct_sd <- match.arg(ct_sd)
   ct_mean <- match.arg(ct_mean); mb_pi <- match.arg(mb_pi); edna_data <- match.arg(edna_data)
+  mb_phi <- match.arg(mb_phi); mb_nb <- match.arg(mb_nb); mb_beta0 <- match.arg(mb_beta0)
+  if (mb_phi == "mechanistic" && mb_nb == "fixed" && !(is.finite(mb_alpha_cv) && mb_alpha_cv > 0))
+    stop("mb_nb = \"fixed\" needs mb_alpha_cv > 0 (1 / sqrt(kappa))")
   stopifnot(length(ct_nu) == 1, is.finite(ct_nu), ct_nu >= 0)
   dom    <- sim$meta$domain
   lt     <- sim$meta$lt_species
@@ -302,6 +324,16 @@ format_stan_data_joint <- function(sim, use_edna = 1L, use_visual = 1L,
   ed$ct_mean_cond <- as.integer(ct_mean == "conditional")
   ed$ct_nu <- as.numeric(ct_nu)
   ed$mb_pi_form <- if (mb_pi == "SheltonEtAl2026_ModelB") 1L else 2L
+  # metabarcoding overdispersion, set here rather than from HSGP4eDNA's
+  # environment variables (mb_phi_data()); the species' weights stay equal
+  mech <- mb_phi == "mechanistic"
+  ed$mb_phi_model <- as.integer(mech)
+  ed$mb_junk_amp_free <- as.integer(mech && isTRUE(mb_junk_amp_free))
+  ed$prior_log_w_junk_mu <- 0; ed$prior_log_w_junk_sig <- 1
+  ed$mb_nb <- if (mech) match(mb_nb, c("poisson", "estimated", "fixed")) - 1L else 0L
+  ed$mb_alpha_cv <- if (mech && mb_nb == "fixed") as.numeric(mb_alpha_cv) else 0
+  ed$prior_alpha_cv_nb_sig <- as.numeric(mb_alpha_cv_prior)
+  ed$mb_beta0_free <- as.integer(!mech || mb_beta0 == "free")
   if (edna_data == "mb") {          # no field qPCR wells
     ed$N_qpcr_long <- 0L
     ed$qpcr_sample_idx <- ed$qpcr_detect <- ed$qpcr_plate_idx <- integer(0)
@@ -417,6 +449,11 @@ format_stan_data_joint <- function(sim, use_edna = 1L, use_visual = 1L,
     ct_sd_cond = ed$ct_sd_cond,
     # Ct mean at the copies given detection (v1.16), metabarcoding read share (v1.15)
     ct_mean_cond = ed$ct_mean_cond, mb_pi_form = ed$mb_pi_form,
+    # metabarcoding overdispersion: empirical or mechanistic (v1.7, v1.19)
+    mb_phi_model = ed$mb_phi_model, mb_junk_amp_free = ed$mb_junk_amp_free,
+    prior_log_w_junk_mu = ed$prior_log_w_junk_mu, prior_log_w_junk_sig = ed$prior_log_w_junk_sig,
+    mb_nb = ed$mb_nb, mb_alpha_cv = ed$mb_alpha_cv, prior_alpha_cv_nb_sig = ed$prior_alpha_cv_nb_sig,
+    mb_beta0_free = ed$mb_beta0_free,
     # Student-t Ct noise (v1.17; 0 = normal)
     ct_nu = ed$ct_nu,
     # sampling-depth smooth (v1.10; the formatter zeroes log_zsample_effect then)

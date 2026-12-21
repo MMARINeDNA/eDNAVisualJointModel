@@ -437,14 +437,52 @@ different number of hake copies than the qPCR does, by one constant factor.
 This compares forms with the copies held fixed. It is a reason to refit, not
 a result about hake. Why metabarcoding misses some hake is still open.
 
+## The bbqm refits did not converge
+
+Three fits used bbqm's read share with `_plates`' other settings (real data,
+35°N; 4 chains × 1000 warm-up + 1000 sampling iterations, `adapt_delta` 0.9,
+CmdStan 2.38.0, HSGP4eDNA `4609d26`): eDNA only with seeds 42 and 7, and the
+joint fit with seed 42. **None converged**, so none is a result.
+
+| | `_plates` (Model B) | bbqm, seed 42 | bbqm, seed 7 | bbqm, joint |
+|---|---|---|---|---|
+| Max R-hat, all sampled parameters | 1.012 | 1.335 | 1.124 | 1.439 |
+| Lowest bulk ESS | 484 | 9.6 | 20.7 | 8.0 |
+| Divergences | 0 | 0 | 0 | 0 |
+
+(`checks_edna.csv` in `outputs/joint/real_plates`, `real_plates_bbqm` and
+`real_plates_bbqm_s7`; `checks_joint_conv.csv` in
+`outputs/joint/real_plates_bbqm_joint`.)
+
+- **The fitted overdispersion curve is the problem.** Its three terms
+  (`beta0_phi`, `gamma0_phi`, `gamma1_phi`) have the highest R-hat and the
+  lowest ESS. Some chains settle in one region of the curve and others spend
+  long stretches in a second, broader one. Under Model B the same terms mixed
+  easily. The bottle noise and the junk level also mix worse (R-hat up to
+  1.10); whether that follows from the curve is not known.
+- **What changed in the predictive checks** (failing fits, so only a
+  pointer): hake's read share is inside at 4 of 5 depths in all three fits,
+  against 0 under Model B; hake's qPCR detection is under-predicted at all
+  5 depths, against 4; the metabarcoding detection is unchanged.
+- **The summaries missed it.** Their R-hat over the hyperparameters (1.06,
+  1.05 and 1.04 in `real_runs.csv`) left out the overdispersion terms. It
+  now includes them.
+
+**Decided (2026-12-19):** replace the fitted curve with bbqm's
+negative-binomial mechanistic overdispersion. φ then follows from the copies
+in the aliquot, and its only parameter is alpha_cv = 1/√κ, the extra
+coefficient of variation of the aliquot copies over Poisson. As in bbqm,
+there is no offset on φ. HSGP4eDNA is testing this set-up on simulated data,
+including whether the offset can be dropped.
+
 # Next steps
 
-1. **Refit `_plates` with bbqm's read share** (`jreal_edna_plates_bbqm`), and
-   see whether the hake mismatch shrinks when the copies can move too.
-2. **Repeat the preferred of the two fits with a second seed.**
+1. **Fit `_plates` with the negative-binomial mechanistic overdispersion**
+   (`jreal_edna_plates_nb`).
+2. **Repeat it with a second seed.**
 3. **Then the joint fit with the same settings**
-   (`jreal_joint_conv_plates`, or `_plates_bbqm`). The last joint fit was flagged at the floor
-   for all three species on both axes.
+   (`jreal_joint_conv_plates_nb`). The last joint fits were flagged at the
+   floor for all three species on both axes.
 4. **Add the qPCR-only bottles**, whose pairs inform the bottle noise
    directly (ROADMAP_2026-10-21, section 5 item 8).
 5. **A larger basis** (`M_MAX`) as a sensitivity check: does hake's bottle

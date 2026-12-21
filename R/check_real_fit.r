@@ -31,7 +31,9 @@ add  <- function(section, item, stat, value)
 # ---- from the chain CSVs ----------------------------------------------------
 # The sampled parameters of stan/hsgp_joint.stan (its parameters block)
 SHARED <- c("mu_sp", "gp_sigma", "gp_l_raw", "z_beta", "beta_bathy")
-EDNA   <- c("beta0_phi", "gamma0_phi", "gamma1_phi", "g_raw", "cv_bottle", "g_junk_raw",
+# (under the mechanistic phi gamma0_phi and gamma1_phi, and beta0_phi with
+# MB_BETA0=zero, are unused and only sample their priors)
+EDNA   <- c("beta0_phi", "gamma0_phi", "gamma1_phi", "log_w_junk", "alpha_cv_nb", "g_raw", "cv_bottle", "g_junk_raw",
             "cv_junk", "log_conv_free", "alpha_ct_plate", "beta_ct_plate", "gamma0_ct_est",
             "gamma1_ct_est", "sigma0_ct_est", "logit_kappa_est", "beta_zdepth")
 VISUAL <- c("log_sigma", "beta_size", "log_b", "beta_bft", "beta_vis", "inv_sqrt_phi_nb",
