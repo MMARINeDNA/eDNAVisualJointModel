@@ -78,6 +78,21 @@ block_rows <- function(z, name) {
 sampled <- s[s$block %in% PARS, ]
 block_rows(sampled, "all sampled")
 for (b in unique(sampled$block)) block_rows(sampled[sampled$block == b, ], b)
+# the bottle effects by species (g_raw[bottle, species]), and how many bottles
+# have both that species' effect and the junk's (g_junk_raw[bottle]) above 1.01
+gr <- sampled[sampled$block == "g_raw", ]
+if (nrow(gr)) {
+  bot <- as.integer(sub("^g_raw\\[(\\d+),.*", "\\1", gr$variable))
+  spk <- as.integer(sub(".*,(\\d+)\\]$", "\\1", gr$variable))
+  gj  <- sampled[sampled$block == "g_junk_raw", ]
+  bad_j <- as.integer(sub("^g_junk_raw\\[(\\d+)\\]$", "\\1", gj$variable[gj$rhat > 1.01]))
+  for (k in sort(unique(spk))) {
+    nm <- paste0("g_raw, ", c("hake", "humpback", "pwsd")[k])
+    block_rows(gr[spk == k, ], nm)
+    add("parameters", nm, "n_bottles_also_junk_rhat_over_1.01",
+        length(intersect(bot[spk == k & gr$rhat > 1.01], bad_j)))
+  }
+}
 
 # ---- from the saved summary -------------------------------------------------
 r <- readRDS(file.path(DIR, paste0("fit_", MODE, ".rds")))
