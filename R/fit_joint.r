@@ -121,6 +121,10 @@ joint_init <- function(sd) {
       z_beta = if (is.null(fs)) matrix(0, S, sd$M) else fs$z + rnorm(S * sd$M, 0, 0.05),
       beta_bathy = matrix(0, S, sd$K_bathy),
       beta0_phi = 0, gamma0_phi = 2, gamma1_phi = 1,
+      # mechanistic phi: junk weight 0, near-Poisson aliquots
+      log_w_junk = rep(0, sd$mb_phi_model * sd$mb_junk_amp_free),
+      # (no random draw unless used, so other fits' starts are unchanged)
+      alpha_cv_nb = if (sd$mb_phi_model == 1L && sd$mb_nb == 1L) array(runif(1, 0.03, 0.07)) else numeric(0),
       g_raw = matrix(0, sd$N * sd$use_bottle_noise, S),
       cv_bottle = rep(0.3, sd$use_bottle_noise * (if (sd$bottle_theta_shared == 1L) 1L else S)),
       g_junk_raw = rep(0, sd$N * sd$use_junk_noise), cv_junk = rep(0.3, sd$use_junk_noise),
@@ -192,6 +196,10 @@ real_stan_data <- function(real, mode, opts, conv_free = c("humpback", "pwsd"), 
                                ct_mean = if (is.null(opts$ct_mean)) "expected" else opts$ct_mean,
                                ct_nu = if (is.null(opts$ct_nu)) 0 else opts$ct_nu,
                                mb_pi = if (is.null(opts$mb_pi)) "SheltonEtAl2026_ModelB" else opts$mb_pi,
+                               mb_phi = if (is.null(opts$mb_phi)) "empirical" else opts$mb_phi,
+                               mb_nb = if (is.null(opts$mb_nb)) "estimated" else opts$mb_nb,
+                               mb_alpha_cv = if (is.null(opts$mb_alpha_cv)) 0 else opts$mb_alpha_cv,
+                               mb_beta0 = if (is.null(opts$mb_beta0)) "zero" else opts$mb_beta0,
                                edna_data = if (is.null(opts$edna_data)) "all" else opts$edna_data,
                                junk_noise_dist = opts$junk_noise_dist, M_max = opts$M_max,
                                plate_curves = opts$plate_curves, qpcr_shared = opts$qpcr_shared,
@@ -201,7 +209,19 @@ real_stan_data <- function(real, mode, opts, conv_free = c("humpback", "pwsd"), 
   sd
 }
 
-# Hyperparameters whose R-hat the summaries report (the eDNA options' when on)
+# The metabarcoding overdispersion's parameters: the fitted curve's three, or
+# under the mechanistic phi the junk weight, alpha_cv (with derived = TRUE
+# also kappa_mb) and the offset, each when used
+mb_phi_vars <- function(sd, derived = FALSE) {
+  if (sd$mb_phi_model == 0L) return(c("beta0_phi", "gamma0_phi", "gamma1_phi"))
+  c(if (sd$mb_junk_amp_free == 1L) "log_w_junk",
+    if (sd$mb_nb == 1L) c("alpha_cv_nb", if (derived) "kappa_mb"),
+    if (sd$mb_beta0_free == 1L) "beta0_phi")
+}
+
+# Hyperparameters whose R-hat the summaries report (the eDNA options' when on;
+# from 2026-12-19 including the metabarcoding overdispersion's, which earlier
+# summaries left out)
 joint_hyper_vars <- function(sd) {
   noise <- c(if (sd$use_bottle_noise == 1L) "theta_bottle", if (sd$use_junk_noise == 1L) "theta_junk")
   c("mu_sp", "gp_sigma", "gp_l_raw", "beta_bathy",
@@ -212,7 +232,8 @@ joint_hyper_vars <- function(sd) {
     if (sd$n_conv_free > 0) "log_conv_free",
     if (sd$use_edna == 1L && sd$qpcr_curve_model == 1L)
       c("alpha_ct_plate", "beta_ct_plate", "gamma0_ct_est", "gamma1_ct_est", "sigma0_ct_est", "logit_kappa_est"),
-    if (sd$use_edna == 1L && sd$K_zdepth > 0) "beta_zdepth", noise)
+    if (sd$use_edna == 1L && sd$K_zdepth > 0) "beta_zdepth",
+    if (sd$use_edna == 1L) mb_phi_vars(sd), noise)
 }
 
 # Real data (no truth): posterior mean and 90% interval of the field at every
@@ -242,7 +263,7 @@ summarise_joint_real <- function(fit, sim, sd, mode) {
             if (sd$use_edna == 1L && sd$qpcr_curve_model == 1L)
               c("alpha_ct_plate", "beta_ct_plate", "kappa_qpcr", "gamma0_ct_est", "gamma1_ct_est", "sigma0_ct_est"),
             if (sd$use_edna == 1L && sd$K_zdepth > 0) "beta_zdepth",
-            if (sd$use_edna == 1L) c("beta0_phi", "gamma0_phi", "gamma1_phi"))
+            if (sd$use_edna == 1L) mb_phi_vars(sd, derived = TRUE))
   params <- cbind(mode = mode, as.data.frame(summarise_draws(fit$draws(vars), "mean", median = stats::median,
                   q05 = ~as.numeric(quantile(.x, 0.05)), q95 = ~as.numeric(quantile(.x, 0.95)),
                   rhat = posterior::rhat, ess_bulk = posterior::ess_bulk)))
@@ -510,6 +531,33 @@ ppc_visual <- function(fit, sim, sd, sel) {
   }), lt)
 }
 
+# The mechanistic phi's beta-binomial terms for replicates x categories, as
+# edna_mb_mech_log_pi_phi_nb() in HSGP4eDNA's edna_functions.stan (checked
+# against it in tests/joint_exactness.R, check 8). LL: R x K log copies in the
+# aliquot; log_w: K log amplification weights; beta0: offset on log phi; ik:
+# 1 / kappa (0 = Poisson). Returns R x K matrices: lpi, l1mpi (log pi, log(1 -
+# pi)), lphi (capped log phi), Lt (-log P(category absent)) and Lo (-log P(every
+# other category absent)).
+mb_mech_terms <- function(LL, log_w, beta0, ik) {
+  R <- nrow(LL); K <- ncol(LL)
+  F <- exp(LL); w <- matrix(exp(log_w - max(log_w)), R, K, byrow = TRUE)
+  Lt <- if (ik == 0) F else log1p(F * ik) / ik
+  vfac <- if (ik == 0) ifelse(F < 1e-3, F / 2 - F^2 / 12, 1 + F + F / expm1(-F))
+          else ifelse(F * (1 + ik) < 1e-3, (1 + ik) * F / 2 - (1 + ik) * (1 - ik) * F^2 / 12,
+                      1 + F * (1 + ik) - F / -expm1(-Lt))
+  m <- F / -expm1(-Lt)
+  mu_s <- w * m; var_s <- w^2 * m * vfac
+  others <- function(x) rowSums(x) - x
+  Lo <- others(Lt); sw <- others(w * F); sw2 <- others(w^2 * F * (1 + F * ik))
+  p_o <- -expm1(-Lo); mu_o <- sw / p_o
+  var_o <- pmax(sw2 / p_o - mu_o^2 * (1 - p_o), 1e-300)
+  lS <- log(mu_s + mu_o)
+  lp1 <- log(mu_s) + log(mu_o) + 2 * lS - log(mu_o^2 * var_s + mu_s^2 * var_o)
+  lphi <- ifelse(lp1 > 1e-12, lp1 + log(-expm1(-lp1)), log(1e-12)) + beta0
+  lphi <- 25 - log1p(exp(25 - lphi))                       # edna_mb_log_phi_cap()
+  list(lpi = log(mu_s) - lS, l1mpi = log(mu_o) - lS, lphi = matrix(lphi, R, K), Lt = Lt, Lo = Lo)
+}
+
 ppc_edna <- function(fit, sim, sd, sel) {
   dm <- function(v) fit$draws(v, format = "draws_matrix")[sel, , drop = FALSE]
   nd <- length(sel); S <- sd$S; K <- S + 1; N <- sd$N
@@ -522,6 +570,12 @@ ppc_edna <- function(fit, sim, sd, sel) {
   log_k <- function(x) { lam <- exp(x); ifelse(lam < 1e-8, lam / 2, x - log(-expm1(-lam))) }
   lse <- function(m) { mx <- apply(m, 1, max); mx + log(rowSums(exp(m - mx))) }
   b0 <- as.numeric(dm("beta0_phi")); g0 <- as.numeric(dm("gamma0_phi")); g1 <- as.numeric(dm("gamma1_phi"))
+  mech <- isTRUE(sd$mb_phi_model == 1L)
+  if (mech) {
+    if (sd$mb_beta0_free == 0L) b0[] <- 0
+    lwj <- if (sd$mb_junk_amp_free == 1L) as.numeric(dm("log_w_junk[1]")) else rep(0, nd)
+    ik <- if (sd$mb_nb == 1L) as.numeric(dm("alpha_cv_nb[1]"))^2 else rep(sd$mb_alpha_cv^2, nd)
+  }
   ri <- sd$mb_sample_idx; R <- length(ri)
   mb_off <- lvf + as.numeric(sd$mb_log_dilution); mb_tot <- as.numeric(sd$mb_total)
   ppos <- array(NA_real_, c(nd, R, S))
@@ -532,18 +586,34 @@ ppc_edna <- function(fit, sim, sd, sel) {
   shr <- array(NA_real_, c(nd, S, length(zs)))
   for (d in seq_len(nd)) {
     LL <- matrix(le[d, ri, ], R, K) + mb_off                                      # R x K
-    lK <- log_k(LL)
-    lpi <- if (sd$mb_pi_form == 1L) { lnu <- lK - lK[, K]; lnu - lse(lnu) } else {
-      # KachelEtAl_bbqm: the category at its copies given presence, the others at their mean
-      lK - log(exp(lK) + rowSums(exp(LL)) - exp(LL))
-    }
-    lphi <- b0[d] + lse(LL) + pmax(g0[d] - g1[d] * lK, 0)
-    a <- exp(lpi + lphi); b <- exp(log(-expm1(pmin(lpi, -1e-300))) + lphi)
-    p_bb0 <- exp(lbeta(a, mb_tot + b) - lbeta(a, b))
-    ppos[d, , ] <- (-expm1(-exp(LL[, 1:S]))) * (1 - p_bb0[, 1:S])
-    for (s in seq_len(S)) {
-      y <- rbinom(R, 1, -expm1(-exp(LL[, s]))) * rbinom(R, mb_tot, rbeta(R, a[, s], b[, s]))
-      shr[d, s, ] <- med_pos(y / mb_tot, y)
+    if (mech) {
+      # mechanistic phi: present (1 - exp(-Lt)); then all reads if every other
+      # category is absent (exp(-Lo)), else beta-binomial
+      mt <- mb_mech_terms(LL, c(rep(0, S), lwj[d]), b0[d], ik[d])
+      a <- exp(mt$lpi + mt$lphi); b <- exp(mt$l1mpi + mt$lphi)
+      p_pres <- -expm1(-mt$Lt); p_opos <- -expm1(-mt$Lo)
+      p_bb0 <- exp(lbeta(a, mb_tot + b) - lbeta(a, b))
+      ppos[d, , ] <- p_pres[, 1:S] * (1 - p_opos[, 1:S] * p_bb0[, 1:S])
+      for (s in seq_len(S)) {
+        alone <- rbinom(R, 1, exp(-mt$Lo[, s]))
+        y <- rbinom(R, 1, p_pres[, s]) *
+             ifelse(alone == 1, mb_tot, rbinom(R, mb_tot, pmin(pmax(rbeta(R, a[, s], b[, s]), 1e-9), 1 - 1e-9)))
+        shr[d, s, ] <- med_pos(y / mb_tot, y)
+      }
+    } else {
+      lK <- log_k(LL)
+      lpi <- if (sd$mb_pi_form == 1L) { lnu <- lK - lK[, K]; lnu - lse(lnu) } else {
+        # KachelEtAl_bbqm: the category at its copies given presence, the others at their mean
+        lK - log(exp(lK) + rowSums(exp(LL)) - exp(LL))
+      }
+      lphi <- b0[d] + lse(LL) + pmax(g0[d] - g1[d] * lK, 0)
+      a <- exp(lpi + lphi); b <- exp(log(-expm1(pmin(lpi, -1e-300))) + lphi)
+      p_bb0 <- exp(lbeta(a, mb_tot + b) - lbeta(a, b))
+      ppos[d, , ] <- (-expm1(-exp(LL[, 1:S]))) * (1 - p_bb0[, 1:S])
+      for (s in seq_len(S)) {
+        y <- rbinom(R, 1, -expm1(-exp(LL[, s]))) * rbinom(R, mb_tot, rbeta(R, a[, s], b[, s]))
+        shr[d, s, ] <- med_pos(y / mb_tot, y)
+      }
     }
   }
   mb <- do.call(rbind, lapply(seq_len(S), function(s) do.call(rbind, lapply(sort(unique(dz)), function(z) {

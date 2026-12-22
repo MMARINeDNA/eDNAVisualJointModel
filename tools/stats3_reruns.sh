@@ -112,17 +112,29 @@ job() {
     #      jreal_<mode>_plates_bbqm[_s<N>]: the same with bbqm's metabarcoding
     #      read share (MB_PI=KachelEtAl_bbqm) instead of Shelton et al. 2026's
     #      Model B, into outputs/joint/real_plates_bbqm[_s<N>]
+    #      jreal_<mode>_plates_nb[_s<N>]: the same with bbqm's mechanistic
+    #      overdispersion instead of the fitted curve: negative-binomial
+    #      aliquot copies with alpha_cv = 1/sqrt(kappa) estimated and no offset
+    #      (MB_PHI=mechanistic MB_NB=estimated MB_BETA0=zero; HSGP4eDNA v1.19),
+    #      into outputs/joint/real_plates_nb[_s<N>]
+    #      jreal_<mode>_plates_nbc[_s<N>]: as _nb with the junk noise centred
+    #      gamma (JUNK_NOISE_DIST=1, HSGP4eDNA's default) instead of non-centred
+    #      lognormal, since the junk noise and hake's bottle effects mixed
+    #      slowly in _nb, into outputs/joint/real_plates_nbc[_s<N>]
     jreal_edna_mbonly)
       MODES=edna EDNA_DATA=mb OUT=outputs/joint/real_mbonly \
         CSV_DIR=outputs/joint/real_mbonly/csv_edna Rscript R/fit_joint_real.r ;;
     jreal_*)
-      [[ $1 =~ ^jreal_(edna|visual|joint|joint_conv)(_ctcond|_ctmean|_ctnu(_s[0-9]+)?|_plates(_bbqm)?(_s[0-9]+)?)?$ ]] ||
-        { echo "bad job name $1 (jreal_<edna|visual|joint|joint_conv>[_ctcond|_ctmean|_ctnu[_s<N>]|_plates[_bbqm][_s<N>]])"; exit 2; }
+      [[ $1 =~ ^jreal_(edna|visual|joint|joint_conv)(_ctcond|_ctmean|_ctnu(_s[0-9]+)?|_plates(_bbqm|_nbc|_nb)?(_s[0-9]+)?)?$ ]] ||
+        { echo "bad job name $1 (jreal_<edna|visual|joint|joint_conv>[_ctcond|_ctmean|_ctnu[_s<N>]|_plates[_bbqm|_nb|_nbc][_s<N>]])"; exit 2; }
       if [[ ${BASH_REMATCH[2]} == _plates* ]]; then
         local s=${BASH_REMATCH[5]#_s} dir=outputs/joint/real_plates${BASH_REMATCH[4]}${BASH_REMATCH[5]}
-        local pi=SheltonEtAl2026_ModelB; [ -n "${BASH_REMATCH[4]}" ] && pi=KachelEtAl_bbqm
+        local pi=SheltonEtAl2026_ModelB phi=empirical jn=2
+        [ "${BASH_REMATCH[4]}" = _bbqm ] && pi=KachelEtAl_bbqm
+        [ "${BASH_REMATCH[4]}" = _nb ] && { phi=mechanistic; pi=KachelEtAl_bbqm; }   # (the mechanistic phi uses bbqm's share whatever MB_PI says)
+        [ "${BASH_REMATCH[4]}" = _nbc ] && { phi=mechanistic; pi=KachelEtAl_bbqm; jn=1; }
         MODES=${BASH_REMATCH[1]} QPCR_CURVE=plates CT_SD=conditional CT_MEAN=conditional CT_NU=3 \
-          BOTTLE_DIST=lognormal BOTTLE_THETA=species MB_PI=$pi SEED=${s:-42} OUT=$dir \
+          BOTTLE_DIST=lognormal BOTTLE_THETA=species MB_PI=$pi MB_PHI=$phi MB_NB=estimated MB_BETA0=zero JUNK_NOISE_DIST=$jn SEED=${s:-42} OUT=$dir \
           CSV_DIR=$dir/csv_${BASH_REMATCH[1]} Rscript R/fit_joint_real.r
       elif [[ ${BASH_REMATCH[2]} == _ctnu* ]]; then
         local s=${BASH_REMATCH[3]#_s} dir=outputs/joint/real_ctnu${BASH_REMATCH[3]}
@@ -312,7 +324,9 @@ stage 6  (real data; 12 cores; visual ~20 h, eDNA and joint ~37 h on a busy stat
          jreal_edna_mbonly for eDNA only without the field qPCR (4 cores, ~a day),
          jreal_<mode>_plates[_s<N>] (as _ctnu with the qPCR curves fixed at the
          standards-only fit and lognormal per-species bottle noise; 4 cores, ~3 days),
-         jreal_<mode>_plates_bbqm[_s<N>] (the same with bbqm's read share)
+         jreal_<mode>_plates_bbqm[_s<N>] (the same with bbqm's read share),
+         jreal_<mode>_plates_nb[_s<N>] (with bbqm's negative-binomial mechanistic overdispersion),
+         jreal_<mode>_plates_nbc[_s<N>] (the same with centred gamma junk noise)
 maps and predictive checks: cmpgrid_s1_<mode> (seed 1 with the grid; 4 cores, 1-28 h),
          jreal_visual_b1 (b >= 1; 4 cores, ~21 h), jreal_prior (4 cores, hours),
          jgq_<mode>[_ctmean] (after jreal_<mode>_ctcond or _ctmean; minutes),

@@ -437,14 +437,93 @@ different number of hake copies than the qPCR does, by one constant factor.
 This compares forms with the copies held fixed. It is a reason to refit, not
 a result about hake. Why metabarcoding misses some hake is still open.
 
+## The bbqm refits did not converge
+
+Three fits used bbqm's read share with `_plates`' other settings (real data,
+35°N; 4 chains × 1000 warm-up + 1000 sampling iterations, `adapt_delta` 0.9,
+CmdStan 2.38.0, HSGP4eDNA `4609d26`): eDNA only with seeds 42 and 7, and the
+joint fit with seed 42. **None converged**, so none is a result.
+
+| | `_plates` (Model B) | bbqm, seed 42 | bbqm, seed 7 | bbqm, joint |
+|---|---|---|---|---|
+| Max R-hat, all sampled parameters | 1.012 | 1.335 | 1.124 | 1.439 |
+| Lowest bulk ESS | 484 | 9.6 | 20.7 | 8.0 |
+| Divergences | 0 | 0 | 0 | 0 |
+
+(`checks_edna.csv` in `outputs/joint/real_plates`, `real_plates_bbqm` and
+`real_plates_bbqm_s7`; `checks_joint_conv.csv` in
+`outputs/joint/real_plates_bbqm_joint`.)
+
+- **The fitted overdispersion curve is the problem.** Its three terms
+  (`beta0_phi`, `gamma0_phi`, `gamma1_phi`) have the highest R-hat and the
+  lowest ESS. Some chains settle in one region of the curve and others spend
+  long stretches in a second, broader one. Under Model B the same terms mixed
+  easily. The bottle noise and the junk level also mix worse (R-hat up to
+  1.10); whether that follows from the curve is not known.
+- **What changed in the predictive checks** (failing fits, so only a
+  pointer): hake's read share is inside at 4 of 5 depths in all three fits,
+  against 0 under Model B; hake's qPCR detection is under-predicted at all
+  5 depths, against 4; the metabarcoding detection is unchanged.
+- **The summaries missed it.** Their R-hat over the hyperparameters (1.06,
+  1.05 and 1.04 in `real_runs.csv`) left out the overdispersion terms. It
+  now includes them.
+
+**Decided (2026-12-19):** replace the fitted curve with bbqm's
+negative-binomial mechanistic overdispersion. φ then follows from the copies
+in the aliquot, and its only parameter is alpha_cv = 1/√κ, the extra
+coefficient of variation of the aliquot copies over Poisson. As in bbqm,
+there is no offset on φ. HSGP4eDNA's recovery test of this set-up (simulated
+data, seeds 202 and 203) recovered the species fields and intercepts, but not
+alpha_cv or the junk's copies and weight separately. **The junk is a nuisance
+category** (decided 2026-12-21): the fit is judged on hake, humpback and PWSD,
+and alpha_cv, κ and the junk terms are not reported as estimates. They still
+count in the convergence checks.
+
+## The negative-binomial fit did not converge either
+
+`jreal_edna_plates_nb` (real data, 35°N; eDNA only, seed 42, 4 chains × 1000
+warm-up + 1000 sampling iterations, `adapt_delta` 0.9, CmdStan 2.38.0,
+HSGP4eDNA `50b0b95`; 11.7 h on stats3). Numbers from
+`outputs/joint/real_plates_nb/checks_edna.csv`.
+
+- **Not converged:** max R-hat 1.181 over all sampled parameters (57 of 4,441
+  above 1.01), lowest bulk ESS 15.4. No divergences, no tree-depth hits,
+  E-BFMI at least 0.77.
+- **The overdispersion now mixes.** alpha_cv and the junk weight have bulk
+  ESS 4,310 and 5,085; the chain split of the bbqm fits is gone.
+- **What fails instead:**
+
+  | Terms | Max R-hat | Lowest bulk ESS | Above 1.01 |
+  |---|---|---|---|
+  | Junk noise per bottle (`g_junk_raw`, 513) | 1.181 | 15.4 | 42 |
+  | Junk noise spread (`cv_junk`) | 1.073 | 56.9 | 1 |
+  | Junk level (`mu_sp[4]`) | 1.056 | 84.0 | 1 |
+  | Hake's bottle effects (`g_raw`, 513) | 1.117 | 22.7 | 13 |
+
+  Humpback's and PWSD's bottle effects, and every species-level term (the
+  intercepts, field SDs, length-scales and depth terms), pass. Only 3 of the
+  13 slow hake bottles also have a slow junk effect, so the two do not simply
+  trade off bottle by bottle. Hake's bottle effects feed hake's map, so the
+  failure matters even though the junk does not.
+- **Floor flags:** hake on both axes and humpback on axis 1.
+- **Predictive checks** (a failing fit, so only a pointer): the read share is
+  inside at every depth for all three species (hake 5 of 5, humpback 4 of 4,
+  PWSD 5 of 5); hake's metabarcoding detection is inside at 1 of 5 depths;
+  hake's qPCR detection at 0 of 5; Ct by plate at 20 of 25.
+
+**Next (2026-12-22):** the same fit with the junk noise centred gamma
+(`JUNK_NOISE_DIST=1`, HSGP4eDNA's default) instead of non-centred lognormal,
+`jreal_edna_plates_nbc`. The junk is a nuisance, so changing its noise
+distribution is a computational choice.
+
 # Next steps
 
-1. **Refit `_plates` with bbqm's read share** (`jreal_edna_plates_bbqm`), and
-   see whether the hake mismatch shrinks when the copies can move too.
-2. **Repeat the preferred of the two fits with a second seed.**
+1. **The centred-junk fit** (`jreal_edna_plates_nbc`). If it does not mix,
+   look at which hake bottles are slow and why.
+2. **Repeat the converged fit with a second seed.**
 3. **Then the joint fit with the same settings**
-   (`jreal_joint_conv_plates`, or `_plates_bbqm`). The last joint fit was flagged at the floor
-   for all three species on both axes.
+   (`jreal_joint_conv_plates_nb[c]`). The last joint fits were flagged at the
+   floor for all three species on both axes.
 4. **Add the qPCR-only bottles**, whose pairs inform the bottle noise
    directly (ROADMAP_2026-10-21, section 5 item 8).
 5. **A larger basis** (`M_MAX`) as a sensitivity check: does hake's bottle

@@ -31,7 +31,13 @@
 #      the copies given detection, HSGP4eDNA v1.16), CT_NU (0: normal Ct
 #      noise; > 0: Student-t Ct noise with that many degrees of freedom,
 #      HSGP4eDNA v1.17), MB_PI
-#      ("SheltonEtAl2026_ModelB" or "KachelEtAl_bbqm"), EDNA_DATA ("all", or "mb":
+#      ("SheltonEtAl2026_ModelB" or "KachelEtAl_bbqm"; empirical phi only),
+#      MB_PHI ("empirical", the fitted overdispersion curve, or "mechanistic",
+#      bbqm's overdispersion from the aliquot copies, HSGP4eDNA v1.7/v1.19),
+#      with MB_PHI=mechanistic: MB_NB ("estimated", default: negative-binomial
+#      aliquot copies with alpha_cv = 1/sqrt(kappa) estimated; "poisson";
+#      "fixed" at MB_ALPHA_CV), MB_BETA0 ("zero", default, bbqm's form; or
+#      "free": a global offset on log phi), EDNA_DATA ("all", or "mb":
 #      the field qPCR wells dropped, metabarcoding only), JUNK_NOISE_DIST (2
 #      non-centred, 1 centred), CONV_FREE
 #      (default "humpback,pwsd"), M_MAX (basis budget; 800), CHAINS, WARMUP,
@@ -58,11 +64,16 @@ OPTS <- list(qpcr_curve = Sys.getenv("QPCR_CURVE", "estimated"), zdepth = Sys.ge
              ct_sd = Sys.getenv("CT_SD", "expected"), ct_mean = Sys.getenv("CT_MEAN", "expected"),
              ct_nu = as.numeric(Sys.getenv("CT_NU", "0")),
              mb_pi = Sys.getenv("MB_PI", "SheltonEtAl2026_ModelB"),
+             mb_phi = Sys.getenv("MB_PHI", "empirical"), mb_nb = Sys.getenv("MB_NB", "estimated"),
+             mb_alpha_cv = as.numeric(Sys.getenv("MB_ALPHA_CV", "0")),
+             mb_beta0 = Sys.getenv("MB_BETA0", "zero"),
              edna_data = Sys.getenv("EDNA_DATA", "all"), junk_noise_dist = env_int("JUNK_NOISE_DIST", "2"),
              bottle_noise_dist = match(Sys.getenv("BOTTLE_DIST", "gamma"), c("gamma", "lognormal")),
              bottle_theta = Sys.getenv("BOTTLE_THETA", "shared"),
              M_max = env_int("M_MAX", as.character(GP_BASIS_BUDGET)))
-stopifnot(!is.na(OPTS$bottle_noise_dist), OPTS$bottle_theta %in% c("shared", "species"))
+stopifnot(!is.na(OPTS$bottle_noise_dist), OPTS$bottle_theta %in% c("shared", "species"),
+          OPTS$mb_phi %in% c("empirical", "mechanistic"), OPTS$mb_nb %in% c("estimated", "poisson", "fixed"),
+          OPTS$mb_beta0 %in% c("zero", "free"))
 OUT <- Sys.getenv("OUT", "outputs/joint/real")
 SEED <- env_int("SEED", "42")
 dir.create(OUT, showWarnings = FALSE, recursive = TRUE)
@@ -103,10 +114,12 @@ cat(sprintf("real data: %d bottles (%d stations), %d qPCR wells, %d standards, %
 if (length(MODES) && any(nzchar(MODES))) {
   mod <- compile_joint()
   for (m in MODES) {
-    cat(sprintf("\n=== real %s (qPCR curves %s, depth %s, junk noise %s, bottle noise %s %s; Ct %s/%s, nu %g) ===\n",
+    cat(sprintf("\n=== real %s (qPCR curves %s, depth %s, junk noise %s, bottle noise %s %s; Ct %s/%s, nu %g; MB phi %s) ===\n",
                 m, OPTS$qpcr_curve, OPTS$zdepth, c("centred", "non-centred")[OPTS$junk_noise_dist],
                 c("gamma", "lognormal")[OPTS$bottle_noise_dist], OPTS$bottle_theta,
-                OPTS$ct_sd, OPTS$ct_mean, OPTS$ct_nu))
+                OPTS$ct_sd, OPTS$ct_mean, OPTS$ct_nu,
+                if (OPTS$mb_phi == "empirical") sprintf("empirical, share %s", OPTS$mb_pi)
+                else sprintf("mechanistic, aliquots %s, offset %s", OPTS$mb_nb, OPTS$mb_beta0)))
     r <- do.call(fit_joint, c(list(real, if (m == "joint_conv") "joint" else m,
                                    conv_free = if (m == "joint_conv") CONV_FREE else character(0),
                                    mod = mod, chains = env_int("CHAINS", "4"),

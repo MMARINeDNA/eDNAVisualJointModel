@@ -7,8 +7,7 @@
 //   log lambda_s(x) = mu_s + f_s(X, Y) + B(Z_bathy) . beta_s       animals / km^2
 //   f_s ~ GP(0, K_SE(lx_s, ly_s)), 2-D HSGP over (X, Y) normalised by the DOMAIN
 //
-// eDNA (all S species + junk; HSGP4eDNA v1.12 gp2d_bathysp's observation model,
-// without the mechanistic phi):
+// eDNA (all S species + junk; HSGP4eDNA gp2d_bathysp's observation model):
 //   log lambda_edna_is = log lambda_s(x_i) + log_zsample_effect_is
 //                        + B_zdepth_i . beta_zdepth_s   (sampling-depth smooth)
 //                        + log_conv_s + log_vol_bottle_i + log g_is
@@ -23,8 +22,17 @@
 //   ct_sd_cond = ct_mean_cond = 0, ct_nu = 0, K_zdepth = 0 and mb_pi_form = 1 this is
 //   the eDNA model of HSGP4eDNA v1.5 exactly (tests/joint_exactness.R).
 //   Every species' metabarcoding amplification weight is 1 (MarVer1
-//   amplifies the three species equally; HSGP4eDNA v1.13's weights are not
-//   used).
+//   amplifies the three species equally; HSGP4eDNA v1.13's free species
+//   weights are not used).
+//   Metabarcoding overdispersion phi (mb_phi_model): 0 = the fitted curve in
+//   beta0_phi, gamma0_phi, gamma1_phi (the model up to here); 1 = the
+//   mechanistic phi of Kachel's bbqm (HSGP4eDNA v1.7, v1.19), derived from
+//   the aliquot copies: Poisson (mb_nb = 0) or negative binomial with one
+//   size kappa for every category (mb_nb = 1, estimated as alpha_cv_nb =
+//   1 / sqrt(kappa); 2, fixed), an optional global offset beta0_phi on
+//   log phi (mb_beta0_free), and the junk's amplification weight log_w_junk
+//   free (mb_junk_amp_free). Under it the unused curve terms are drawn from
+//   their priors, and the read share is bbqm's (mb_pi_form is ignored).
 //
 // Visual (the L line-transect species, lt_species_idx maps them into 1..S;
 // the hsgp_visual.stan observation model):
@@ -177,6 +185,25 @@ data {
   // model up to here); 2 = KachelEtAl_bbqm, the other categories at their
   // mean copies (edna_mb_log_pi_amp())
   int<lower=1, upper=2> mb_pi_form;
+  // Metabarcoding overdispersion (HSGP4eDNA v1.7 and v1.19): 0 = the fitted
+  // curve (the model up to here); 1 = mechanistic, from the aliquot copies
+  // (edna_mb_mech_loglik_nb()). The rest is used only when it is 1:
+  //   mb_junk_amp_free  1: the junk's log amplification weight log_w_junk is
+  //                     a parameter ~ normal(prior_log_w_junk_mu, _sig);
+  //                     0: it is 0, as every species'
+  //   mb_nb             aliquot copies: 0 Poisson; 1 negative binomial with
+  //                     alpha_cv_nb = 1 / sqrt(kappa) ~ half-normal(0,
+  //                     prior_alpha_cv_nb_sig) (bbqm's alpha_cv); 2 negative
+  //                     binomial with alpha_cv fixed at mb_alpha_cv
+  //   mb_beta0_free     1: beta0_phi is a global offset on log phi; 0: the
+  //                     offset is 0, bbqm's form (beta0_phi is then unused)
+  int<lower=0, upper=1> mb_phi_model;
+  int<lower=0, upper=1> mb_junk_amp_free;
+  real prior_log_w_junk_mu;  real<lower=0> prior_log_w_junk_sig;
+  int<lower=0, upper=2> mb_nb;
+  real<lower=0> mb_alpha_cv;
+  real<lower=0> prior_alpha_cv_nb_sig;
+  int<lower=0, upper=1> mb_beta0_free;
 
   // Sampling depth as a per-species smooth on the eDNA copies (HSGP4eDNA
   // v1.10; K_zdepth = 0: none)
@@ -339,6 +366,8 @@ parameters {
   real          beta0_phi;
   real<lower=0> gamma0_phi;
   real<lower=0> gamma1_phi;
+  vector[mb_phi_model * mb_junk_amp_free] log_w_junk;              // mechanistic phi
+  vector<lower=0>[mb_phi_model == 1 && mb_nb == 1] alpha_cv_nb;    // mechanistic phi, NB
   matrix[N * use_bottle_noise, S] g_raw;
   vector<lower=0>[n_cv] cv_bottle;
   vector[N * use_junk_noise] g_junk_raw;
@@ -393,6 +422,10 @@ transformed parameters {
   log_lambda_edna[, S + 1] = mu_sp[S + 1] + log_conv[S + 1] + log_vol_bottle;
   if (use_junk_noise == 1)
     log_lambda_edna[, S + 1] += bottle_dist_log_g(g_junk_raw, cv_junk[1], junk_noise_dist);
+  // Metabarcoding amplification weights: all 0 (equal), except the junk's
+  // under the mechanistic phi with mb_junk_amp_free
+  vector[S + 1] log_w_mb = rep_vector(0, S + 1);
+  if (mb_phi_model == 1 && mb_junk_amp_free == 1) log_w_mb[S + 1] = log_w_junk[1];
 
   // Visual: population-average ESW per species and sea-state level, and mean
   // group size per species. Without the covariate every level shares one ESW.
@@ -435,6 +468,8 @@ model {
   beta0_phi  ~ normal(prior_beta0_phi_mu,  prior_beta0_phi_sig);
   gamma0_phi ~ normal(prior_gamma0_phi_mu, prior_gamma0_phi_sig);
   gamma1_phi ~ normal(prior_gamma1_phi_mu, prior_gamma1_phi_sig);
+  log_w_junk ~ normal(prior_log_w_junk_mu, prior_log_w_junk_sig);
+  alpha_cv_nb ~ normal(0, prior_alpha_cv_nb_sig);     // half-normal (lower bound 0)
   cv_bottle ~ normal(0, prior_cv_bottle_sig);
   for (s in 1:(S * use_bottle_noise)) {
     if (bottle_noise_dist == 1)
@@ -495,11 +530,17 @@ model {
                       alpha_ct_fixed, beta_ct_fixed, kappa,
                       gamma0_ct, gamma1_ct, sigma0_ct, ct_sd_cond, ct_mean_cond, ct_nu));
     }
-    // equal amplification weights (log 0); mb_pi_form = 1 with them is
-    // edna_mb_loglik_offset() exactly
-    target += sum(edna_mb_loglik_amp(mb_sample_idx, mb_reads, mb_total,
-                                     log_lambda_edna, mb_log_offset, rep_vector(0, S + 1),
-                                     beta0_phi, gamma0_phi, gamma1_phi, mb_pi_form));
+    // empirical phi: equal amplification weights (log 0); mb_pi_form = 1
+    // with them is edna_mb_loglik_offset() exactly
+    if (mb_phi_model == 0)
+      target += sum(edna_mb_loglik_amp(mb_sample_idx, mb_reads, mb_total,
+                                       log_lambda_edna, mb_log_offset, log_w_mb,
+                                       beta0_phi, gamma0_phi, gamma1_phi, mb_pi_form));
+    else
+      target += sum(edna_mb_mech_loglik_nb(mb_sample_idx, mb_reads, mb_total,
+                                           log_lambda_edna, mb_log_offset, log_w_mb,
+                                           mb_beta0_free == 1 ? beta0_phi : 0.0,
+                                           edna_mb_inv_kappa(mb_phi_model, mb_nb, alpha_cv_nb, mb_alpha_cv)));
   }
 
   // ---- Visual likelihood ----
@@ -544,6 +585,8 @@ generated quantities {
   vector[n_nb_sp] phi_nb = inv_square(inv_sqrt_phi_nb);   // NB size (NB species only)
   // qPCR curves in the eDNA model's terms (qpcr_curve_model = 1)
   vector[est_curve] kappa_qpcr = inv_logit(logit_kappa_est);
+  // negative-binomial size of the metabarcoding aliquot copies (mb_nb = 1)
+  vector[mb_phi_model == 1 && mb_nb == 1] kappa_mb = inv_square(alpha_cv_nb);
   vector[N_plate * est_curve] qpcr_efficiency = exp(1 ./ beta_ct_plate) - 1;  // 1 = doubling
 
   // Field on the prediction grid (log animals / km^2)
@@ -631,9 +674,14 @@ generated quantities {
                        alpha_ct_fixed, beta_ct_fixed, kappa,
                        gamma0_ct, gamma1_ct, sigma0_ct, ct_sd_cond, ct_mean_cond, ct_nu);
     }
-    log_lik_mb = edna_mb_loglik_amp(mb_sample_idx, mb_reads, mb_total,
-                                    log_lambda_edna, mb_log_offset, rep_vector(0, S + 1),
-                                    beta0_phi, gamma0_phi, gamma1_phi, mb_pi_form);
+    log_lik_mb = mb_phi_model == 0
+      ? edna_mb_loglik_amp(mb_sample_idx, mb_reads, mb_total,
+                           log_lambda_edna, mb_log_offset, log_w_mb,
+                           beta0_phi, gamma0_phi, gamma1_phi, mb_pi_form)
+      : edna_mb_mech_loglik_nb(mb_sample_idx, mb_reads, mb_total,
+                               log_lambda_edna, mb_log_offset, log_w_mb,
+                               mb_beta0_free == 1 ? beta0_phi : 0.0,
+                               edna_mb_inv_kappa(mb_phi_model, mb_nb, alpha_cv_nb, mb_alpha_cv));
     for (l in 1:L) {
       int n_l = n_det[l];
       if (n_l > 0) {

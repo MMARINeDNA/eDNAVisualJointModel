@@ -6,7 +6,8 @@
 # offsets, per-bottle volume, estimated qPCR curves, Ct-SD bound and
 # sampling-depth smooth ported from HSGP4eDNA v1.8-v1.12, its v1.15
 # metabarcoding read-share switch, its v1.16 conditional Ct mean, its v1.17
-# Student-t Ct noise and its v1.18 per-plate curves as data), on log
+# Student-t Ct noise, its v1.18 per-plate curves as data and its v1.7 and v1.19
+# mechanistic metabarcoding overdispersion with negative-binomial aliquots), on log
 # densities at
 # random parameter values (cmdstanr model methods):
 #
@@ -48,6 +49,16 @@
 #      HSGP4eDNA's hsgp_2d_bathysp.stan in its qpcr_curve_model = 2 on the
 #      same data up to a constant; and the pointwise log-likelihoods sum to
 #      the likelihood, as check 6.
+#   8. The mechanistic metabarcoding overdispersion (mb_phi = "mechanistic",
+#      HSGP4eDNA v1.7 and v1.19) with negative-binomial aliquot copies
+#      (alpha_cv estimated), no offset and the junk weight free, on check 7's
+#      other settings: visual off, the log density equals HSGP4eDNA's
+#      hsgp_2d_bathysp.stan with the same switches up to a constant; the
+#      pointwise log-likelihoods sum to the likelihood; and the R version of
+#      its beta-binomial terms (mb_mech_terms(), used by the predictive
+#      checks) equals HSGP4eDNA's edna_mb_mech_log_pi_phi_nb() at Poisson and
+#      negative-binomial aliquots. (With mb_phi = "empirical" the new
+#      parameters have size 0, so checks 1-7 cover the option off.)
 #   The prediction grid and predictive summaries are generated quantities
 #   only, so they do not enter checks 1-5.
 #
@@ -392,6 +403,66 @@ d7l <- max(abs(check_ll(d7, jitter7)))
 cat(sprintf("7. per-plate curves as data, lognormal per-species bottle noise: vs HSGP4eDNA's hsgp_2d_bathysp.stan, spread of the difference over %d points = %.2e; pointwise log-likelihoods vs the likelihood %.2e\n",
             N_POINTS, diff(range(d7d)), d7l))
 if (diff(range(d7d)) > TOL || d7l > 1e-6) { cat("   FAIL\n"); fail <- TRUE }
+
+# ---- 8. Mechanistic phi, NB aliquots, no offset, junk weight free -----------
+d8 <- format_stan_data_joint(sim3, use_visual = 0L, qpcr_curve = "plates", plate_curves = pc7,
+                             qpcr_shared = sh7, zdepth = "smooth", ct_sd = "conditional",
+                             ct_mean = "conditional", ct_nu = 3, mb_phi = "mechanistic",
+                             mb_nb = "estimated", mb_beta0 = "zero", bottle_noise_dist = 2L,
+                             bottle_theta = "species", M_max = 64L)
+stopifnot(d8$mb_phi_model == 1L, d8$mb_nb == 1L, d8$mb_beta0_free == 0L, d8$mb_junk_amp_free == 1L)
+mech8 <- c("mb_phi_model", "mb_junk_amp_free", "prior_log_w_junk_mu", "prior_log_w_junk_sig", "mb_nb",
+           "mb_alpha_cv", "prior_alpha_cv_nb_sig", "mb_beta0_free")
+e8 <- format_stan_data_gp2d_bathysp(sim3$edna, prediction_n = 2L, mb_phi = "mechanistic",
+                                    qpcr_curve = "plates", plate_curves = pc7, zdepth = "smooth")$stan_data
+e8 <- modifyList(e8, d8[c("coords", "INDICES", "M", "L_hsgp", "coord_scale", "prior_gp_l_shape",
+                          "prior_gp_l_scale", "prior_gp_sigma_shape", "prior_gp_sigma_rate",
+                          "B_bathy", "K_bathy", "prior_mu_sp_mu", "prior_mu_sp_sig",
+                          "prior_beta_bathy_sig", "log_zsample_effect", "use_bottle_noise",
+                          "bottle_noise_dist", "bottle_theta_shared", "prior_cv_bottle_sig",
+                          "use_junk_noise", "junk_noise_dist", "prior_cv_junk_sig", "ct_sd_cond",
+                          "ct_mean_cond", "ct_nu", "mb_pi_form", "gamma0_ct", "gamma1_ct", "sigma0_ct",
+                          "kappa", mech8)])
+stopifnot(e8$mb_phi_model == 1L, e8$mb_nb == 1L, all(e8$mb_log_amp == 0), e8$N_amp_free == 0L)
+e8$m_hsgp <- as.array(apply(d8$INDICES, 2, max)); e8$prior_gp_l_family <- 1L
+e8$pred_coords <- d8$coords[seq_len(e8$N_pred), , drop = FALSE]
+e8$B_bathy_pred <- d8$B_bathy[seq_len(e8$N_pred), , drop = FALSE]
+stopifnot(all(vapply(shared3, function(k) isTRUE(all.equal(as.vector(as.matrix(e8[[k]])),
+                                                           as.vector(as.matrix(d8[[k]])))), logical(1))))
+jitter8 <- function(p) {
+  p <- jitter7(p)
+  p$log_w_junk <- array(rnorm(1, 0, 0.5)); p$alpha_cv_nb <- array(exp(rnorm(1, log(0.1), 0.7)))
+  p
+}
+p8 <- drop_empty(joint_init(d8)())
+stopifnot(length(p8$alpha_cv_nb) == 1L, length(p8$log_w_junk) == 1L)
+to_edna8 <- function(p) c(to_edna(p), p[c("log_w_junk", "alpha_cv_nb")])
+f_j8 <- carrier(m_new, d8, p8); f_e8 <- carrier(m_edna, e8, to_edna8(p8))
+d8d <- vapply(seq_len(N_POINTS), function(k) {
+  p <- jitter8(p8)
+  lp(f_j8, p) - lp(f_e8, to_edna8(p))
+}, numeric(1))
+d8l <- max(abs(check_ll(d8, jitter8)))
+# R's mb_mech_terms() against the Stan function, at random aliquots
+fn <- cmdstan_model(write_stan_file(paste(c("functions {",
+        readLines(file.path(HSGP4EDNA_DIR, "stan", "include", "edna_functions.stan")), "}"), collapse = "\n")),
+        compile = FALSE)
+fn$compile(compile_standalone = TRUE, quiet = TRUE)
+d8r <- max(vapply(seq_len(N_POINTS), function(k) {
+  K <- d8$S + 1L; R <- 6L
+  LL <- matrix(rnorm(R * K, 0, 3), R, K); lw <- c(rep(0, d8$S), rnorm(1, 0, 0.5)); b0 <- rnorm(1, 0, 0.3)
+  max(vapply(c(0, exp(rnorm(1, log(0.01), 1))), function(ik) {
+    mt <- mb_mech_terms(LL, lw, b0, ik)
+    max(vapply(seq_len(R), function(i) {
+      st <- fn$functions$edna_mb_mech_log_pi_phi_nb(LL[i, ], lw, b0, ik)
+      max(abs(st[, 1] - mt$lpi[i, ]), abs(st[, 2] - mt$l1mpi[i, ]), abs(st[, 3] - mt$lphi[i, ]),
+          abs(st[, 4] - mt$Lo[i, ]))
+    }, 0))
+  }, 0))
+}, 0))
+cat(sprintf("8. mechanistic phi, NB aliquots, no offset, junk weight free: vs HSGP4eDNA's hsgp_2d_bathysp.stan, spread of the difference over %d points = %.2e; pointwise log-likelihoods vs the likelihood %.2e; R mb_mech_terms() vs Stan %.2e\n",
+            N_POINTS, diff(range(d8d)), d8l, d8r))
+if (diff(range(d8d)) > TOL || d8l > 1e-6 || d8r > 1e-8) { cat("   FAIL\n"); fail <- TRUE }
 
 if (fail) { cat("\nJOINT EXACTNESS FAILED\n"); quit(status = 1) }
 cat("\nJOINT EXACTNESS PASSED\n")

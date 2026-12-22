@@ -28,7 +28,7 @@ their outputs and notebooks).
 | **Visual** (2-D HSGP + bottom-depth spline, line transects) | `stan/hsgp_visual.stan`; driven by `R/fit_visual.r` | ✅ Validated over 5 replicates (see [Results](#results)) |
 | Joint simulator | `R/functions_joint.R` (`simulate_joint()`) | ✅ One shared field; each half validated with its single-source model |
 | **Joint** eDNA + visual model | `stan/hsgp_joint.stan`; driven by `R/fit_joint.r` | ✅ One shared field; beats the best single source for the cetaceans and recovers their eDNA conversion factors (see [Results](#results)) |
-| Real data | `R/01_load_muri.r`; real fits `R/fit_visual_real.r`, `R/fit_joint_real.r` | Visual-only fits done (35°N, Beaufort ≤ 5). The real eDNA-only and joint fits **did not converge**, even with the Ct SD bounded (max R-hat 2.66 and 1.72 over the hyperparameters, `outputs/joint/real_ctcond/real_runs.csv`): late qPCR detections split the chains (`notes/late_ct_detections.md`). Re-fitting with the Ct mean at the copies given detection (fix A) **did not converge either** (max R-hat 2.32 and 2.16, `outputs/joint/real_ctmean/real_runs.csv`). With Student-t Ct errors, per-plate curves fixed from the standards and lognormal bottle noise, the **eDNA-only chains now agree** (max R-hat 1.007, no divergences, `outputs/joint/real_plates/real_runs.csv`) and the fit passes the convergence checks. Hake is at the length-scale floor on both axes and humpback on one (`real_floor.csv`), so their maps are limited by the basis. The fit also mispredicts how often hake is detected, so its hake estimates should not be interpreted yet. The joint fit has not been run with these settings (`docs/real_edna_convergence.md`) |
+| Real data | `R/01_load_muri.r`; real fits `R/fit_visual_real.r`, `R/fit_joint_real.r` | Visual-only fits done (35°N, Beaufort ≤ 5). The real eDNA-only and joint fits **did not converge**, even with the Ct SD bounded (max R-hat 2.66 and 1.72 over the hyperparameters, `outputs/joint/real_ctcond/real_runs.csv`): late qPCR detections split the chains (`notes/late_ct_detections.md`). Re-fitting with the Ct mean at the copies given detection (fix A) **did not converge either** (max R-hat 2.32 and 2.16, `outputs/joint/real_ctmean/real_runs.csv`). With Student-t Ct errors, per-plate curves fixed from the standards and lognormal bottle noise, the **eDNA-only chains now agree** (max R-hat 1.007, no divergences, `outputs/joint/real_plates/real_runs.csv`) and the fit passes the convergence checks. Hake is at the length-scale floor on both axes and humpback on one (`real_floor.csv`), so their maps are limited by the basis. The fit also mispredicts how often hake is detected, so its hake estimates should not be interpreted yet. Refits with bbqm's read share (eDNA only, two seeds, and the joint fit) **did not converge**: the fitted overdispersion curve's terms reach R-hat 1.44 (`outputs/joint/real_plates_bbqm*/checks_*.csv`). The first fit with bbqm's negative-binomial mechanistic overdispersion instead **did not converge either** (max R-hat 1.181 over all sampled parameters, on the junk noise and hake's bottle effects; `outputs/joint/real_plates_nb/checks_edna.csv`). A refit with centred junk noise is next (`docs/real_edna_convergence.md`) |
 
 ## Study domain
 
@@ -128,9 +128,8 @@ are not copied into this repo. HSGP4eDNA is attached as a git submodule at
 plus its URL in `.gitmodules`. On GitHub the folder shows as a link
 ("HSGP4eDNA @ <commit>"), not as files, and a plain clone or a ZIP download
 leaves it empty. `git submodule status` shows the pinned commit and, since
-HSGP4eDNA's releases are tagged (v1.16 and earlier; v1.13 shares v1.15's
-tag), its version. v1.17 is not tagged yet, so the pin shows as
-`v1.16-10-g80c3456`.
+HSGP4eDNA's releases are tagged, its version (the pin is `v1.20`, commit
+`50b0b95`).
 
 **How the code is found.** The Stan models include HSGP4eDNA's functions by
 bare file name:
@@ -278,13 +277,13 @@ fit_joint(sim, "joint", conv_free = c("humpback", "pwsd"))   # estimate conversi
 `stan/hsgp_joint.stan` gives each species one field: a 2-D HSGP plus a
 bottom-depth spline, in animals/km². Two observation models share it:
 
-- **eDNA:** HSGP4eDNA's eDNA observation model (the submodule is at v1.17, commit
-  `80c3456`):
+- **eDNA:** HSGP4eDNA's eDNA observation model (the submodule is at v1.20, commit
+  `50b0b95`):
   qPCR for hake, zero-inflated beta-binomial metabarcoding for all species,
   and the between-bottle and junk noise terms. The metabarcoding assumes
   equal amplification efficiency across species, which holds for MarVer1 and
   these three species (ROADMAP_2026-10-21, section 5). Ported from
-  HSGP4eDNA v1.8–v1.18, each off by default and exact when off: dilution
+  HSGP4eDNA v1.7–v1.19, each off by default and exact when off: dilution
   offsets for both assays and filtered volume per bottle (used whenever the
   eDNA object carries them), per-plate qPCR standard curves estimated from
   the standards (`qpcr_curve = "estimated"`) or fixed as data from a
@@ -297,12 +296,16 @@ bottom-depth spline, in animals/km². Two observation models share it:
   al. (2022) used with 3 degrees of freedom (`ct_nu = 3`, v1.17; 0 is the
   normal) and
   the metabarcoding read share (`mb_pi = "KachelEtAl_bbqm"`, v1.15; the
-  default stays Shelton et al.'s Model B, the form used so far), all
+  default stays Shelton et al.'s Model B, the form used so far) and
+  bbqm's mechanistic metabarcoding overdispersion, derived from the aliquot
+  copies instead of fitted, with negative-binomial aliquots and no offset
+  (`mb_phi = "mechanistic"`, `mb_nb = "estimated"`, `mb_beta0 = "zero"`;
+  v1.7 and v1.19; experimental in HSGP4eDNA), all
   `format_stan_data_joint()` arguments. With
   the visual likelihood off and these on, the joint model equals
-  HSGP4eDNA's own model (`tests/joint_exactness.R`). Not ported: the
-  experimental mechanistic metabarcoding overdispersion and v1.13's
-  amplification weights (every weight is 1).
+  HSGP4eDNA's own model (`tests/joint_exactness.R`). Not ported: v1.13's
+  free species amplification weights (every species' weight is 1; under
+  the mechanistic overdispersion the junk's weight is estimated).
 - **Visual:** the line-transect model for humpback and PWSD. Its half-normal
   or hazard-rate key and per-species truncation carry through, and per
   species the Beaufort and visibility covariates (`bft_species`,
